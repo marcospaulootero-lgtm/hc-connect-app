@@ -724,6 +724,14 @@ function MenuContent({
           icon="🎧"
           pathname={pathname}
         />
+        {/* HC_ARMAZENAMENTO_SUPABASE_V2 */}
+        <MenuItem
+          href="/admin/armazenamento"
+          label="Controle de armazenamento"
+          descricao="Uso do Supabase"
+          icon="💾"
+          pathname={pathname}
+        />
       </MenuGroup>
     </nav>
   )
