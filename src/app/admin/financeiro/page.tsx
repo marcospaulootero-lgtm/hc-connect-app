@@ -305,6 +305,7 @@ export default function FinanceiroPage() {
   const [gerandoRetroativos, setGerandoRetroativos] = useState(false)
   const [revisandoCustos, setRevisandoCustos] = useState(false)
   const [editandoId, setEditandoId] = useState<string | null>(null)
+  const [novoLancamentoAberto, setNovoLancamentoAberto] = useState(false) // HC_FORM_LANCAMENTO_RECOLHIDO_V1
   const [editandoMovimentoId, setEditandoMovimentoId] = useState<string | null>(null)
 
   const [abaPrincipal, setAbaPrincipal] = useState('EXTRATO')
@@ -2996,6 +2997,7 @@ export default function FinanceiroPage() {
 
     setForm(formVazio)
     setEditandoId(null)
+    setNovoLancamentoAberto(false) // HC_FORM_LANCAMENTO_RECOLHIDO_V1: fecha só quando salvou
     await carregarFinanceiro()
     setSalvando(false)
   }
@@ -3069,7 +3071,7 @@ export default function FinanceiroPage() {
     })
 
     setAbaPrincipal('PROCESSOS')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    setTimeout(() => document.getElementById('form_lancamento_processo')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80) // HC_FORM_LANCAMENTO_RECOLHIDO_V1
   }
 
   function editarMovimentacao(item: any) {
@@ -3102,6 +3104,7 @@ export default function FinanceiroPage() {
   function cancelarEdicao() {
     setEditandoId(null)
     setForm(formVazio)
+    setNovoLancamentoAberto(false) // HC_FORM_LANCAMENTO_RECOLHIDO_V1
   }
 
   function cancelarEdicaoMovimento() {
@@ -7828,57 +7831,105 @@ export default function FinanceiroPage() {
             <ResumoCard ativo={aba === 'TODOS' && filtroStatusProcessos.length === 0} titulo="Todos" quantidade={resumo.todos.qtd} valor={moeda(resumo.todos.total)} cor="blue" onClick={() => mudarAba('TODOS')} />
           </section>
 
-          <section className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5 mb-6">
-            <h2 className="text-lg font-bold mb-4">
-              {editandoId ? 'Editando lançamento' : 'Novo lançamento'}
-            </h2>
+          {/* HC_FORM_LANCAMENTO_RECOLHIDO_V1: formulário fica recolhido; abre ao clicar ou ao editar um processo. */}
+          {!editandoId && !novoLancamentoAberto ? (
+            <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-4 shadow-sm">
+              <div>
+                <p className="font-bold text-gray-800">Lançamento manual</p>
+                <p className="text-sm text-gray-500">Os processos entram automaticamente pela emissão de faturas e recibos. Use só para ajustes ou processos fora do portal.</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNovoLancamentoAberto(true)}
+                className="rounded-xl px-5 py-3 font-bold"
+              >
+                + Novo lançamento manual
+              </button>
+            </section>
+          ) : (
+          <section id="form_lancamento_processo" className="mb-6 scroll-mt-4 rounded-2xl border-2 border-blue-500 bg-white p-5 shadow-sm">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">
+                  {editandoId ? 'Editando processo faturado' : 'Novo lançamento manual'}
+                </h2>
+                {editandoId && form.awb ? <p className="text-sm text-gray-500">AWB/processo {form.awb}{form.cliente ? ' · ' + form.cliente : ''}</p> : null}
+              </div>
+              <button
+                type="button"
+                onClick={cancelarEdicao}
+                className="rounded-xl px-4 py-2 text-sm font-bold"
+                style={{ background: '#e5e7eb', color: '#1f2937' }}
+              >
+                ✕ Fechar
+              </button>
+            </div>
 
-            <form onSubmit={salvar} className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <Input label="Cliente" value={form.cliente} onChange={(v) => setForm({ ...form, cliente: v })} />
-              <Input label="Despachante" value={form.despachante} onChange={(v) => setForm({ ...form, despachante: v })} />
-              <Input label="AWB" value={form.awb} onChange={(v) => setForm({ ...form, awb: v })} />
-              <Input label="Número da Fatura" value={form.fatura} onChange={(v) => setForm({ ...form, fatura: v })} />
+            <form
+              onSubmit={salvar}
+              className="space-y-5"
+            >
+              <fieldset className="rounded-xl border border-gray-200 p-4">
+                <legend className="px-2 text-xs font-black uppercase tracking-wider text-blue-700">Identificação</legend>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <Input label="Cliente" value={form.cliente} onChange={(v) => setForm({ ...form, cliente: v })} />
+                  <Input label="AWB / Processo" value={form.awb} onChange={(v) => setForm({ ...form, awb: v })} />
+                  <Input label="Número da Fatura" value={form.fatura} onChange={(v) => setForm({ ...form, fatura: v })} />
+                  <Input label="Despachante" value={form.despachante} onChange={(v) => setForm({ ...form, despachante: v })} />
+                  <Input label="Transportadora" value={form.transportadora} onChange={(v) => setForm({ ...form, transportadora: v })} />
+                  <Input label="Serviço" value={form.servico} onChange={(v) => setForm({ ...form, servico: v })} />
+                </div>
+              </fieldset>
 
-              <Input label="Transportadora" value={form.transportadora} onChange={(v) => setForm({ ...form, transportadora: v })} />
-              <Input label="Serviço" value={form.servico} onChange={(v) => setForm({ ...form, servico: v })} />
-              <InputMoney label="Valor faturado ao cliente R$" value={form.valor_cobranca} onChange={(v) => setForm({ ...form, valor_cobranca: v })} />
-              <InputMoney label="DTA / DOC / Impostos R$" value={form.doc_dta} onChange={(v) => setForm({ ...form, doc_dta: v })} />
+              <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+                <fieldset className="rounded-xl border border-gray-200 p-4 xl:col-span-2">
+                  <legend className="px-2 text-xs font-black uppercase tracking-wider text-green-700">Valores</legend>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <InputMoney label="Valor faturado ao cliente R$" value={form.valor_cobranca} onChange={(v) => setForm({ ...form, valor_cobranca: v })} />
+                    <InputMoney label="Valor compra R$" value={form.valor_compra} onChange={(v) => setForm({ ...form, valor_compra: v })} />
+                    <InputMoney label="DTA / DOC / Impostos R$" value={form.doc_dta} onChange={(v) => setForm({ ...form, doc_dta: v })} />
+                    <InputMoney label="Terceiros a pagar R$" value={form.debito_terceiro} onChange={(v) => setForm({ ...form, debito_terceiro: v })} />
+                  </div>
+                </fieldset>
 
-              <InputMoney label="Terceiros a pagar R$" value={form.debito_terceiro} onChange={(v) => setForm({ ...form, debito_terceiro: v })} />
-              <InputMoney label="Valor compra R$" value={form.valor_compra} onChange={(v) => setForm({ ...form, valor_compra: v })} />
-              <Input type="date" label="Vencimento cliente" value={form.vencimento_cobranca} onChange={(v) => setForm({ ...form, vencimento_cobranca: v })} />
-              <Input type="date" label="Recebimento cliente" value={form.recebimento} onChange={(v) => setForm({ ...form, recebimento: v })} />
+                <fieldset className="rounded-xl border border-gray-200 p-4">
+                  <legend className="px-2 text-xs font-black uppercase tracking-wider text-amber-700">Datas</legend>
+                  <div className="grid grid-cols-1 gap-4">
+                    <Input type="date" label="Vencimento cliente" value={form.vencimento_cobranca} onChange={(v) => setForm({ ...form, vencimento_cobranca: v })} />
+                    <Input type="date" label="Recebimento cliente" value={form.recebimento} onChange={(v) => setForm({ ...form, recebimento: v })} />
+                  </div>
+                </fieldset>
+              </div>
 
-              <div className="md:col-span-4">
+              <div>
                 <label className="text-sm font-semibold text-gray-600">Observações</label>
                 <textarea
                   value={form.observacoes}
                   onChange={(e) => setForm({ ...form, observacoes: e.target.value })}
                   className="mt-1 w-full rounded-xl border border-gray-200 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  rows={2}
+                  rows={3}
                 />
               </div>
 
-              <div className="md:col-span-4 flex gap-3">
+              <div className="flex flex-wrap gap-3">
                 <button
                   disabled={salvando}
                   className="bg-blue-600 text-white px-5 py-3 rounded-xl hover:bg-blue-700 disabled:opacity-50 font-bold"
                 >
                   {salvando ? 'Salvando...' : editandoId ? 'Salvar alterações' : 'Salvar lançamento'}
                 </button>
-
-                {editandoId && (
-                  <button
-                    type="button"
-                    onClick={cancelarEdicao}
-                    className="bg-gray-100 text-gray-800 px-5 py-3 rounded-xl hover:bg-gray-200 font-bold"
-                  >
-                    Cancelar
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={cancelarEdicao}
+                  className="px-5 py-3 rounded-xl font-bold"
+                  style={{ background: '#f3f4f6', color: '#1f2937' }}
+                >
+                  Cancelar
+                </button>
               </div>
             </form>
           </section>
+          )}
 
           <section id="processos_faturados" className="bg-white rounded-2xl shadow-sm border border-gray-200 p-5">
             <div className="grid grid-cols-1 md:grid-cols-6 gap-3 mb-5">
