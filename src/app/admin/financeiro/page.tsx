@@ -269,6 +269,10 @@ function textoMesAnoProcessos(valor: string) {
 
 export default function FinanceiroPage() {
   const [lancamentos, setLancamentos] = useState<any[]>([])
+  // HC_RELATORIO_TRIMESTRAL_V1: relatório trimestral de intermediações (somente processos)
+  const [relTriAno, setRelTriAno] = useState(String(new Date().getFullYear()))
+  const [relTriTrimestre, setRelTriTrimestre] = useState(String(Math.floor(new Date().getMonth() / 3) + 1))
+  const [gerandoRelTri, setGerandoRelTri] = useState(false)
   const [movimentacoes, setMovimentacoes] = useState<any[]>([])
   const [recorrenciasHC, setRecorrenciasHC] = useState<DespesaRecorrenteHC[]>([])
   const [decisoesRecorrenciasHC, setDecisoesRecorrenciasHC] = useState<DecisaoDespesaRecorrenteHC[]>([])
@@ -706,6 +710,130 @@ export default function FinanceiroPage() {
 
   function calcularProfit(item: any) {
     return Number(item.valor_cobranca || 0) - calcularCustos(item)
+  }
+
+  // HC_RELATORIO_TRIMESTRAL_V1: Excel para a contabilidade com os processos RECEBIDOS no trimestre.
+  // Só processos (financeiro_embarques): não entram retiradas de sócios, despesas ou fundo.
+  async function gerarRelatorioTrimestral() {
+    const ano = Number(relTriAno)
+    const tri = Number(relTriTrimestre)
+    if (!ano || tri < 1 || tri > 4) return alert('Escolha o ano e o trimestre.')
+    const mesInicial = (tri - 1) * 3 + 1
+    const inicio = `${ano}-${String(mesInicial).padStart(2, '0')}-01`
+    const fimData = new Date(ano, mesInicial + 2, 0)
+    const fim = `${ano}-${String(mesInicial + 2).padStart(2, '0')}-${String(fimData.getDate()).padStart(2, '0')}`
+    const nomesMeses = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+    const rotuloPeriodo = `${tri}º trimestre de ${ano} (${nomesMeses.slice(mesInicial - 1, mesInicial + 2).join(', ')})`
+
+    setGerandoRelTri(true)
+    try {
+      const processos: any[] = []
+      for (let de = 0; ; de += 1000) {
+        const { data, error } = await supabase
+          .from('financeiro_embarques')
+          .select('*')
+          .gte('recebimento', inicio)
+          .lte('recebimento', fim)
+          .order('recebimento', { ascending: true })
+          .range(de, de + 999)
+        if (error) throw error
+        processos.push(...(data || []))
+        if (!data || data.length < 1000) break
+      }
+
+      if (processos.length === 0) {
+        alert('Nenhum processo recebido no ' + rotuloPeriodo + '.')
+        return
+      }
+
+      // CNPJ do tomador pelo cadastro de Clientes Faturamento (quando o nome bate).
+      const { data: clientesFat } = await supabase.from('clientes_faturamento').select('*')
+      const chave = (valor: any) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const documentoPorCliente = new Map<string, string>()
+      ;(clientesFat || []).forEach((c: any) => {
+        const doc = String(c.cnpj || c.cpf_cnpj || c.documento || c.cnpj_cpf || '')
+        if (!doc) return
+        ;[c.nome_empresa, c.razao_social, c.nome, c.nome_fantasia].forEach((nome: any) => {
+          const k = chave(nome)
+          if (k && !documentoPorCliente.has(k)) documentoPorCliente.set(k, doc)
+        })
+      })
+
+      const r2 = (v: number) => Math.round(v * 100) / 100
+      const linhas = processos.map((item: any) => {
+        const recebido = Number(item.valor_cobranca || 0)
+        const compra = Number(item.valor_compra || 0)
+        const doc = Number(item.doc_dta || 0)
+        const terceiros = Number(item.debito_terceiro || 0)
+        const repassado = compra + doc + terceiros
+        const dataRec = String(normalizarData(item.recebimento) || '')
+        return {
+          'Data recebimento': dataRec ? dataRec.split('-').reverse().join('/') : '',
+          'Mês': dataRec.slice(0, 7),
+          'Cliente (tomador)': item.cliente || '',
+          'CNPJ/CPF': documentoPorCliente.get(chave(item.cliente)) || '',
+          'Processo / AWB': item.awb || '',
+          'Nº fatura': item.fatura || '',
+          'Serviço': item.servico || '',
+          'Prestador (transportadora)': item.transportadora || '',
+          'Valor recebido do cliente (R$)': r2(recebido),
+          'Custo transportadora (R$)': r2(compra),
+          'DTA / DOC / Impostos (R$)': r2(doc),
+          'Terceiros / parceiros (R$)': r2(terceiros),
+          'Total repassado (R$)': r2(repassado),
+          'Receita HC - intermediação (R$)': r2(recebido - repassado),
+          'Custo lançado': compra > 0 ? 'Sim' : 'Não',
+        }
+      })
+
+      const soma = (campo: string) => r2(linhas.reduce((acc: number, l: any) => acc + Number(l[campo] || 0), 0))
+      const camposValor = [
+        'Valor recebido do cliente (R$)', 'Custo transportadora (R$)', 'DTA / DOC / Impostos (R$)',
+        'Terceiros / parceiros (R$)', 'Total repassado (R$)', 'Receita HC - intermediação (R$)',
+      ]
+      const totalGeral: any = { 'Data recebimento': 'TOTAL', 'Cliente (tomador)': linhas.length + ' processo(s)' }
+      camposValor.forEach((c) => { totalGeral[c] = soma(c) })
+
+      const resumo = [0, 1, 2].map((i) => {
+        const mes = `${ano}-${String(mesInicial + i).padStart(2, '0')}`
+        const doMes = linhas.filter((l: any) => l['Mês'] === mes)
+        const linha: any = { 'Mês': nomesMeses[mesInicial - 1 + i] + '/' + ano, Processos: doMes.length }
+        camposValor.forEach((c) => { linha[c] = r2(doMes.reduce((acc: number, l: any) => acc + Number(l[c] || 0), 0)) })
+        return linha
+      })
+      const totalResumo: any = { 'Mês': 'TOTAL DO TRIMESTRE', Processos: linhas.length }
+      camposValor.forEach((c) => { totalResumo[c] = soma(c) })
+      resumo.push(totalResumo)
+
+      const semCusto = linhas.filter((l: any) => l['Custo lançado'] === 'Não').length
+
+      const XLSX = await import('xlsx')
+      const pasta = XLSX.utils.book_new()
+
+      const abaResumo = XLSX.utils.json_to_sheet(resumo)
+      XLSX.utils.sheet_add_aoa(abaResumo, [
+        [],
+        ['Relatório de intermediações - ' + rotuloPeriodo],
+        ['Base: processos com recebimento do cliente no período (data de recebimento).'],
+        ['Não inclui retiradas de sócios, despesas, empréstimos ou movimentações de fundo.'],
+        semCusto > 0 ? [semCusto + ' processo(s) ainda sem custo da transportadora lançado: a receita deles está superestimada.'] : [],
+      ], { origin: -1 })
+      abaResumo['!cols'] = [{ wch: 20 }, { wch: 10 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 22 }]
+      XLSX.utils.book_append_sheet(pasta, abaResumo, 'Resumo')
+
+      const abaProcessos = XLSX.utils.json_to_sheet([...linhas, totalGeral])
+      abaProcessos['!cols'] = [
+        { wch: 12 }, { wch: 8 }, { wch: 34 }, { wch: 20 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 20 },
+        { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 10 },
+      ]
+      XLSX.utils.book_append_sheet(pasta, abaProcessos, 'Processos')
+
+      XLSX.writeFile(pasta, `intermediacoes-${ano}-T${tri}.xlsx`)
+    } catch (erro: any) {
+      alert('Erro ao gerar o relatório trimestral: ' + (erro?.message || erro))
+    } finally {
+      setGerandoRelTri(false)
+    }
   }
 
   function temDataValida(valor: any) {
@@ -8981,6 +9109,40 @@ export default function FinanceiroPage() {
                   Relatório completo PDF
                 </button>
               </div>
+            </div>
+
+            {/* HC_RELATORIO_TRIMESTRAL_V1 */}
+            <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4">
+              <div className="mr-auto">
+                <p className="text-sm font-black text-violet-800">Relatório trimestral para a contabilidade</p>
+                <p className="text-xs text-violet-700">Somente processos recebidos no trimestre (intermediações). Sem retiradas, despesas ou fundo.</p>
+              </div>
+              <label className="text-xs font-bold text-violet-800">
+                Ano
+                <select value={relTriAno} onChange={(e) => setRelTriAno(e.target.value)} className="mt-1 block rounded-lg px-3 py-2">
+                  {[0, 1, 2, 3, 4].map((i) => String(new Date().getFullYear() - i)).map((ano) => (
+                    <option key={ano} value={ano}>{ano}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs font-bold text-violet-800">
+                Trimestre
+                <select value={relTriTrimestre} onChange={(e) => setRelTriTrimestre(e.target.value)} className="mt-1 block rounded-lg px-3 py-2">
+                  <option value="1">1º (jan, fev, mar)</option>
+                  <option value="2">2º (abr, mai, jun)</option>
+                  <option value="3">3º (jul, ago, set)</option>
+                  <option value="4">4º (out, nov, dez)</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={gerarRelatorioTrimestral}
+                disabled={gerandoRelTri}
+                className="whitespace-nowrap rounded-xl px-5 py-3 font-bold text-white disabled:opacity-60"
+                style={{ background: '#6d28d9' }}
+              >
+                {gerandoRelTri ? 'Gerando...' : 'Baixar Excel do trimestre'}
+              </button>
             </div>
           </section>
 
