@@ -261,6 +261,10 @@ export default function FaturasPage() {
   const [dataRecebimentoRecibo, setDataRecebimentoRecibo] = useState('')
   const [valorRecebidoRecibo, setValorRecebidoRecibo] = useState('')
   const [formaRecebimentoRecibo, setFormaRecebimentoRecibo] = useState('PIX / Transferência bancária')
+  // HC_BANCO_RECIBO_V1: conta bancária que recebeu (usada na conciliação automática do extrato)
+  const [contasBancariasRecibo, setContasBancariasRecibo] = useState<{ id: string; banco: string | null; nome_conta: string | null }[]>([])
+  const [reciboContaBancariaId, setReciboContaBancariaId] = useState('')
+  const [reciboAgenteContaBancariaId, setReciboAgenteContaBancariaId] = useState('')
   const [observacoesRecibo, setObservacoesRecibo] = useState('')
   const [buscaClienteRecibo, setBuscaClienteRecibo] = useState('')
   const [reciboClienteId, setReciboClienteId] = useState('')
@@ -3337,6 +3341,38 @@ function conferirDocumentoManualHC(
     }, 200)
   }
 
+  // HC_BANCO_RECIBO_V1
+  useEffect(() => {
+    supabase
+      .from('financeiro_contas_bancarias')
+      .select('id, banco, nome_conta')
+      .eq('ativo', true)
+      .order('banco', { ascending: true })
+      .then(({ data, error }) => {
+        if (error) console.warn('Contas bancárias indisponíveis para o recibo:', error.message)
+        setContasBancariasRecibo((data as any[]) || [])
+      })
+  }, [])
+
+  function rotuloContaRecibo(conta: any) {
+    return [conta?.banco, conta?.nome_conta].filter(Boolean).join(' · ') || 'Conta sem nome'
+  }
+
+  function contaReciboPorId(id: string) {
+    return contasBancariasRecibo.find((conta) => String(conta.id) === String(id)) || null
+  }
+
+  // Grava conta_bancaria_id; se a coluna ainda não existir no banco, salva sem ela e avisa.
+  async function gravarFinanceiroComConta(operacao: (payload: any) => any, payload: any) {
+    const resultado = await operacao(payload)
+    if (resultado?.error && String(resultado.error.message || '').includes('conta_bancaria_id')) {
+      const { conta_bancaria_id, ...semConta } = payload
+      alert('Aviso: o banco do recibo não foi gravado porque falta rodar no Supabase o SQL da coluna conta_bancaria_id. O restante foi salvo.')
+      return operacao(semConta)
+    }
+    return resultado
+  }
+
   function abrirEmissaoRecibo(embarque: Embarque) {
     const fatura = faturaDoEmbarque(embarque.id)
 
@@ -3369,6 +3405,7 @@ function conferirDocumentoManualHC(
     setValorRecebidoRecibo(formatarNumeroInput(valorPadraoRecibo(embarque)))
     setFormaRecebimentoRecibo('PIX / Transferência bancária')
     setObservacoesRecibo('')
+    setReciboContaBancariaId(String((financeiro as any)?.conta_bancaria_id || '')) // HC_BANCO_RECIBO_V1
 
     setTimeout(() => {
       document.getElementById('form_recibo')?.scrollIntoView({ behavior: 'smooth' })
@@ -3433,18 +3470,20 @@ function conferirDocumentoManualHC(
         `Recebimento em ${dataBR(dataRecebimento)}.`,
         `Valor recebido: ${moeda(valorPago)}.`,
         `Forma: ${formaRecebimentoRecibo || '-'}.`,
+        reciboContaBancariaId ? `Banco: ${rotuloContaRecibo(contaReciboPorId(reciboContaBancariaId))}.` : '',
         `Recibo: ${urlRecibo}.`,
         observacoesRecibo ? `Obs recibo: ${observacoesRecibo}` : '',
       ]
         .filter(Boolean)
         .join(' | '),
     }
+    if (reciboContaBancariaId) payloadBase.conta_bancaria_id = reciboContaBancariaId // HC_BANCO_RECIBO_V1
 
     if (financeiroAtual?.id) {
-      const { error } = await supabase
-        .from('financeiro_embarques')
-        .update(payloadBase)
-        .eq('id', financeiroAtual.id)
+      const { error } = await gravarFinanceiroComConta(
+        (dados) => supabase.from('financeiro_embarques').update(dados).eq('id', financeiroAtual.id),
+        payloadBase
+      )
 
       if (error) throw new Error(`Recibo salvo, mas houve erro ao atualizar Processos Faturados: ${error.message}`)
       const { data: { user: usuarioRecibo } } = await supabase.auth.getUser()
@@ -3460,7 +3499,10 @@ function conferirDocumentoManualHC(
       valor_compra: 0,
     }
 
-    const { error } = await supabase.from('financeiro_embarques').insert([payloadComEmbarqueId])
+    const { error } = await gravarFinanceiroComConta(
+      (dados) => supabase.from('financeiro_embarques').insert([dados]),
+      payloadComEmbarqueId
+    )
 
     if (error) {
       const erroColunaEmbarque = String(error.message || '').toLowerCase().includes('embarque_id')
@@ -3486,6 +3528,10 @@ function conferirDocumentoManualHC(
 
     if (!fatura?.arquivo_pdf) {
       return alert('Fatura principal não encontrada para este AWB.')
+    }
+
+    if (!ehReciboComplementar && contasBancariasRecibo.length > 0 && !reciboContaBancariaId) {
+      return alert('Informe o banco que recebeu o valor.') // HC_BANCO_RECIBO_V1
     }
 
     if (ehReciboComplementar && !documentoComplementar?.url) {
@@ -7246,13 +7292,24 @@ function conferirDocumentoManualHC(
       />
     </div>
 
-    <div className="md:col-span-2">
+    <div>
       <label className="block text-sm font-black text-slate-300 mb-2">Forma de recebimento</label>
       <input
         value={formaRecebimentoRecibo}
         onChange={(e) => setFormaRecebimentoRecibo(e.target.value)}
         placeholder="PIX, boleto, transferência..."
       />
+    </div>
+
+    {/* HC_BANCO_RECIBO_V1 */}
+    <div>
+      <label className="block text-sm font-black text-slate-300 mb-2">Banco que recebeu</label>
+      <select value={reciboContaBancariaId} onChange={(e) => setReciboContaBancariaId(e.target.value)} className="w-full">
+        <option value="">Selecione o banco/conta</option>
+        {contasBancariasRecibo.map((conta) => (
+          <option key={conta.id} value={conta.id}>{rotuloContaRecibo(conta)}</option>
+        ))}
+      </select>
     </div>
 
     <textarea
@@ -8502,6 +8559,7 @@ function conferirDocumentoManualHC(
       `Recibo da fatura de agente ${fatura.numero_fatura || '-'} emitido em ${dataBR(new Date().toISOString())}.`,
       `Recebimento em ${dataBR(dataRecebimento)} no valor de ${moeda(valorPago)}.`,
       `Forma: ${reciboAgenteForma || '-'}.`,
+      reciboAgenteContaBancariaId ? `Banco: ${rotuloContaRecibo(contaReciboPorId(reciboAgenteContaBancariaId))}.` : '',
       `Recibo: ${urlRecibo}.`,
       reciboAgenteObservacoes ? `Obs recibo: ${reciboAgenteObservacoes}` : '',
     ].filter(Boolean).join(' | ')
@@ -8525,12 +8583,13 @@ function conferirDocumentoManualHC(
       mes_profit: dataRecebimento.slice(0, 7),
       observacoes: observacoesFinanceiro,
     }
+    if (reciboAgenteContaBancariaId) payload.conta_bancaria_id = reciboAgenteContaBancariaId // HC_BANCO_RECIBO_V1
 
     if (financeiroAtual?.id) {
-      const { error } = await supabase
-        .from('financeiro_embarques')
-        .update(payload)
-        .eq('id', financeiroAtual.id)
+      const { error } = await gravarFinanceiroComConta(
+        (dados) => supabase.from('financeiro_embarques').update(dados).eq('id', financeiroAtual.id),
+        payload
+      )
 
       if (error) throw new Error(`Recibo salvo, mas houve erro ao atualizar Processos Faturados: ${error.message}`)
       const { data: { user: usuarioReciboAgente } } = await supabase.auth.getUser()
@@ -8538,7 +8597,10 @@ function conferirDocumentoManualHC(
       return
     }
 
-    const { error } = await supabase.from('financeiro_embarques').insert([payload])
+    const { error } = await gravarFinanceiroComConta(
+      (dados) => supabase.from('financeiro_embarques').insert([dados]),
+      payload
+    )
     if (error) throw new Error(`Recibo salvo, mas houve erro ao lançar em Processos Faturados: ${error.message}`)
   }
 
@@ -8572,6 +8634,7 @@ function conferirDocumentoManualHC(
     if (!dataRecebimento) return alert('Informe a data do recebimento.')
     if (valorPago <= 0) return alert('Informe o valor recebido.')
     if (!processo) return alert('A fatura não possui número de processo salvo.')
+    if (contasBancariasRecibo.length > 0 && !reciboAgenteContaBancariaId) return alert('Informe o banco que recebeu o valor.') // HC_BANCO_RECIBO_V1
 
     const abaPdf = reservarAbaPdfHC() // HC_PDF_AUTOABRIR_V1
     setEmitindoReciboAgente(true)
@@ -9305,6 +9368,15 @@ function conferirDocumentoManualHC(
               <label className="text-sm font-bold text-slate-300">
                 Forma de recebimento
                 <input value={reciboAgenteForma} onChange={(e) => setReciboAgenteForma(e.target.value)} className="mt-2 w-full" />
+              </label>
+              <label className="text-sm font-bold text-slate-300">
+                Banco que recebeu {/* HC_BANCO_RECIBO_V1 */}
+                <select value={reciboAgenteContaBancariaId} onChange={(e) => setReciboAgenteContaBancariaId(e.target.value)} className="mt-2 w-full">
+                  <option value="">Selecione o banco/conta</option>
+                  {contasBancariasRecibo.map((conta) => (
+                    <option key={conta.id} value={conta.id}>{rotuloContaRecibo(conta)}</option>
+                  ))}
+                </select>
               </label>
             </div>
 

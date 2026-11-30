@@ -1649,10 +1649,13 @@ export default function FinanceiroPage() {
       const dataInicial = datas[0] || ''
       const dataFinal = datas[datas.length - 1] || ''
 
+      // HC_BANCO_RECIBO_V1: inclui a conta bancária informada no recibo (se a coluna existir).
+      const colunasComConta = 'id,cliente,awb,fatura,valor_cobranca,recebimento,conta_bancaria_id'
+      const testeConta = await supabase.from('financeiro_embarques').select('conta_bancaria_id').limit(1)
       let consultaProcessos = supabase
         .from('financeiro_embarques')
         .select(
-          'id,cliente,awb,fatura,valor_cobranca,recebimento'
+          (testeConta.error ? 'id,cliente,awb,fatura,valor_cobranca,recebimento' : colunasComConta) as '*'
         )
         .not('recebimento', 'is', null)
 
@@ -1740,6 +1743,15 @@ export default function FinanceiroPage() {
 
             if (
               normalizarData(processo.recebimento) !== dataBanco
+            ) {
+              return false
+            }
+
+            // HC_BANCO_RECIBO_V1: recibo com banco informado só concilia com o extrato dessa conta.
+            if (
+              processo.conta_bancaria_id &&
+              mov.conta_bancaria_id &&
+              String(processo.conta_bancaria_id) !== String(mov.conta_bancaria_id)
             ) {
               return false
             }
