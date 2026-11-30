@@ -658,6 +658,23 @@ export default function FaturasTransportadorasPage() {
     return 'border-slate-600 bg-slate-700/30 text-slate-300'
   }
 
+  // HC_COR_RECEBIMENTOS_V1: cor do quadro "Recebimentos".
+  // Verde = todos os AWBs recebidos; amarelo = fatura paga e ainda falta receber;
+  // vermelho = paga há mais de 30 dias e ainda falta receber. Demais casos: cor padrão.
+  function corQuadroRecebimentos(fatura: FaturaTransportadora, conciliacao: ResumoConciliacao) {
+    if (conciliacao.totalItens > 0 && conciliacao.todosRecebidos) {
+      return { fundo: '#15803d', borda: '#22c55e', dias: null as number | null }
+    }
+    if (fatura.data_pagamento && conciliacao.totalItens > 0) {
+      const pago = new Date(String(fatura.data_pagamento).slice(0, 10) + 'T12:00:00').getTime()
+      const dias = Number.isFinite(pago) ? Math.floor((Date.now() - pago) / 86400000) : 0
+      return dias > 30
+        ? { fundo: '#b91c1c', borda: '#f87171', dias }
+        : { fundo: '#b45309', borda: '#fbbf24', dias }
+    }
+    return null
+  }
+
   function normalizarBusca(valor: any) {
     return String(valor || '')
       .trim()
@@ -3074,6 +3091,10 @@ export default function FaturasTransportadorasPage() {
                           type="button"
                           onClick={() => setFaturaConciliacaoAberta(detalhesAbertos ? null : item.id)}
                           className={`min-w-[190px] rounded-xl border px-3 py-2 text-left ${classeStatusConciliacao(conciliacao.status)}`}
+                          style={(() => {
+                            const cor = corQuadroRecebimentos(item, conciliacao) // HC_COR_RECEBIMENTOS_V1
+                            return cor ? { background: cor.fundo, borderColor: cor.borda, color: '#fff' } : undefined
+                          })()}
                         >
                           <span className="block text-xs font-black">{textoStatusConciliacao(conciliacao.status)}</span>
                           <span className="mt-1 block text-[11px] opacity-90">
@@ -3081,6 +3102,12 @@ export default function FaturasTransportadorasPage() {
                               ? `${conciliacao.recebidos}/${conciliacao.totalItens} recebidos • cobertura ${conciliacao.cobertura.toFixed(0)}%`
                               : 'Nenhum AWB vinculado para conferência'}
                           </span>
+                          {(() => {
+                            const cor = corQuadroRecebimentos(item, conciliacao)
+                            return cor && cor.dias !== null ? (
+                              <span className="mt-1 block text-[11px] font-black">Paga há {cor.dias} dia(s) · falta receber</span>
+                            ) : null
+                          })()}
                         </button>
                       </td>
 
