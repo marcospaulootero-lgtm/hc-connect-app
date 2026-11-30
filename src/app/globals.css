@@ -261,3 +261,35 @@ input[type="month"]::-webkit-calendar-picker-indicator {
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* HC_FONTE_MAIOR_V1: fonte um pouco maior no portal todo e mais ainda no Dashboard.
+   Para voltar ao tamanho anterior, apague este bloco. */
+html {
+  font-size: 106.25%; /* 17px em vez de 16px: todos os tamanhos em rem crescem ~6% */
+}
+
+.text-\[10px\] {
+  font-size: 12px;
+}
+
+.text-\[11px\] {
+  font-size: 13px;
+}
+
+.hc-dash .text-\[10px\] {
+  font-size: 13px;
+}
+
+.hc-dash .text-\[11px\] {
+  font-size: 14px;
+}
+
+.hc-dash .text-xs {
+  font-size: 0.8125rem; /* ~13,8px */
+  line-height: 1.15rem;
+}
+
+.hc-dash .text-sm {
+  font-size: 0.9375rem; /* ~16px */
+  line-height: 1.35rem;
+}

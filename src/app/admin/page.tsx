@@ -1589,7 +1589,7 @@ export default function DashboardPage() {
   }, [alertasCriticos, conciliacaoTransportadoras])
 
   return (
-    <main className="min-h-screen bg-[#020817] text-white">
+    <main className="hc-dash min-h-screen bg-[#020817] text-white">
       <AdminUsuariosOnline />
       <section className="p-5 xl:p-5 overflow-auto">
         {/* HC_DASHBOARD_FOCO_V1: layout de uma tela. Cálculos e consultas inalterados. */}
