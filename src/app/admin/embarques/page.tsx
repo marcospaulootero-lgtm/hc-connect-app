@@ -909,6 +909,22 @@ export default function EmbarquesPage() {
     }
   }
 
+  // HC_PRESERVAR_STATUS_TIMELINE_V1: no banco, gravar um evento na timeline (MASTER, DOCUMENTO...) estava trocando o
+  // status_operacional do embarque pelo nome do evento. Grava o evento e devolve o status anterior.
+  async function inserirTimelinePreservandoStatus(embarqueId: string, registro: { status: string; descricao: string }) {
+    const { data: antes } = await supabase.from('embarques').select('status_operacional').eq('id', embarqueId).single()
+    const resultado = await supabase.from('timeline_embarques').insert({ embarque_id: embarqueId, ...registro })
+    const anterior = antes?.status_operacional
+    if (anterior && anterior !== registro.status) {
+      await supabase
+        .from('embarques')
+        .update({ status_operacional: anterior })
+        .eq('id', embarqueId)
+        .eq('status_operacional', registro.status)
+    }
+    return resultado
+  }
+
   async function anexarConhecimentoEmbarque(embarqueId: string, arquivo: File) {
     const nomeOriginal = arquivo.name || 'conhecimento-embarque.pdf'
     const nomeArquivo = `${embarqueId}/conhecimento-embarque/${Date.now()}-${nomeSeguroArquivo(nomeOriginal)}`
@@ -953,8 +969,7 @@ export default function EmbarquesPage() {
       })
       .eq('id', embarqueId)
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: embarqueId,
+    await inserirTimelinePreservandoStatus(embarqueId, {
       status: 'CONHECIMENTO DE EMBARQUE',
       descricao: `Conhecimento de Embarque anexado: ${nomeOriginal}`,
     })
@@ -2133,8 +2148,7 @@ export default function EmbarquesPage() {
       return
     }
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: id,
+    await inserirTimelinePreservandoStatus(id, { // HC_PRESERVAR_STATUS_TIMELINE_V1
       status: 'EDIÇÃO',
       descricao: 'Embarque editado pelo painel administrativo.',
     })

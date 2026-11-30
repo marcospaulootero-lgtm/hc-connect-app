@@ -358,6 +358,37 @@ export default function DetalheEmbarquePage() {
     await carregar()
   }
 
+  // HC_PRESERVAR_STATUS_TIMELINE_V1: no banco, gravar um evento na timeline (MASTER, DOCUMENTO...) estava trocando o
+  // status_operacional do embarque pelo nome do evento. Grava o evento e devolve o status anterior.
+  async function inserirTimelinePreservandoStatus(embarqueId: string, registro: { status: string; descricao: string }) {
+    const { data: antes } = await supabase.from('embarques').select('status_operacional').eq('id', embarqueId).single()
+    const resultado = await supabase.from('timeline_embarques').insert({ embarque_id: embarqueId, ...registro })
+    const anterior = antes?.status_operacional
+    if (anterior && anterior !== registro.status) {
+      await supabase
+        .from('embarques')
+        .update({ status_operacional: anterior })
+        .eq('id', embarqueId)
+        .eq('status_operacional', registro.status)
+    }
+    return resultado
+  }
+
+  // HC_PRESERVAR_STATUS_TIMELINE_V1: leitura do rastreio sem alertas (usada depois de salvar o master).
+  async function rastrearSilencioso(embarqueId: string) {
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) return
+      await fetch('/api/rastreio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+        body: JSON.stringify({ embarque_id: embarqueId }),
+      })
+    } catch (erro) {
+      console.warn('Rastreio automático após salvar master não executado:', erro)
+    }
+  }
+
   async function salvarMaster() {
     if (!embarque) return
 
@@ -383,13 +414,14 @@ export default function DetalheEmbarquePage() {
       return
     }
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: embarque.id,
+    await inserirTimelinePreservandoStatus(embarque.id, {
       status: 'MASTER',
       descricao: masterLimpo
         ? `Master informado: ${masterLimpo}`
         : 'Master removido do embarque.',
     })
+
+    await rastrearSilencioso(embarque.id) // HC_PRESERVAR_STATUS_TIMELINE_V1
 
     setSalvandoMaster(false)
     await carregar()
@@ -509,8 +541,7 @@ export default function DetalheEmbarquePage() {
       })
       .eq('id', embarque.id)
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: embarque.id,
+    await inserirTimelinePreservandoStatus(embarque.id, {
       status: 'DOCUMENTO',
       descricao:
         tipoDocumentoUpload === 'CONHECIMENTO_EMBARQUE'
@@ -548,8 +579,7 @@ export default function DetalheEmbarquePage() {
       return
     }
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: embarque.id,
+    await inserirTimelinePreservandoStatus(embarque.id, {
       status: 'DOCUMENTO',
       descricao: `Documento excluído: ${documento.nome}`,
     })
