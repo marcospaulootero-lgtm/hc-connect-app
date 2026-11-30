@@ -807,8 +807,95 @@ export default function FinanceiroPage() {
 
       const semCusto = linhas.filter((l: any) => l['Custo lançado'] === 'Não').length
 
+      // HC_RELATORIO_TRIMESTRAL_MODELO_V2: data e descrição do repasse pela fatura DHL/FedEx em que o AWB foi cobrado.
+      const normAwb = (v: any) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+      const awbsLista = Array.from(new Set(processos.flatMap((p: any) => String(p.awb || '').split(/[\s,;/+]+/).map(normAwb)).filter((a) => a.length >= 6)))
+      const itensTransp: any[] = []
+      for (let i = 0; i < awbsLista.length; i += 200) {
+        const { data } = await supabase
+          .from('faturas_transportadoras_itens')
+          .select('awb, fatura_transportadora_id, status_lancamento')
+          .in('awb', awbsLista.slice(i, i + 200))
+        itensTransp.push(...(data || []))
+      }
+      const idsFaturasTransp = Array.from(new Set(itensTransp.map((i: any) => String(i.fatura_transportadora_id || '')).filter(Boolean)))
+      const faturasTransp = new Map<string, any>()
+      for (let i = 0; i < idsFaturasTransp.length; i += 200) {
+        const { data } = await supabase
+          .from('faturas_transportadoras')
+          .select('id, transportadora, numero_fatura, data_pagamento')
+          .in('id', idsFaturasTransp.slice(i, i + 200))
+        ;(data || []).forEach((ft: any) => faturasTransp.set(String(ft.id), ft))
+      }
+      const repassePorAwb = new Map<string, any>()
+      itensTransp.forEach((item: any) => {
+        if (String(item.status_lancamento || '').toUpperCase().includes('CANCELADO')) return
+        const ft = faturasTransp.get(String(item.fatura_transportadora_id))
+        if (ft && !repassePorAwb.has(normAwb(item.awb))) repassePorAwb.set(normAwb(item.awb), ft)
+      })
+
+      const serialExcel = (iso: string) => {
+        const [a, m, d] = iso.split('-').map(Number)
+        return Math.round((Date.UTC(a, m - 1, d) - Date.UTC(1899, 11, 30)) / 86400000)
+      }
+      const fmtMoeda = '"R$" #,##0.00;-"R$" #,##0.00'
+      const cabecalho = [
+        'Data Recebimento', 'Descrição Recebimento', 'Valor Recebimento', 'Data Repasse', 'Descrição Repasse',
+        'Valor Repasse', 'Valor para Emissão de Nota', 'Número Nota Fiscal', 'Valor Nota Fiscal',
+        'Diferença Nota x Valor Emissão', 'Observação',
+      ]
+      const linhasModelo: any[][] = [cabecalho]
+      processos.forEach((item: any, indice: number) => {
+        const linha = indice + 2
+        const dataRec = String(normalizarData(item.recebimento) || '')
+        const compra = Number(item.valor_compra || 0)
+        const docDta = Number(item.doc_dta || 0)
+        const terceiros = Number(item.debito_terceiro || 0)
+        const repasse = compra + docDta + terceiros
+        const ft = String(item.awb || '').split(/[\s,;/+]+/).map(normAwb).map((a) => repassePorAwb.get(a)).find(Boolean) || null
+        const dataRepasse = String(normalizarData(ft?.data_pagamento) || '')
+        const partesRepasse = [
+          compra > 0 ? `${ft?.transportadora || item.transportadora || 'Transportadora'}${ft?.numero_fatura ? ' fatura ' + ft.numero_fatura : ''}: R$ ${compra.toFixed(2).replace('.', ',')}` : '',
+          docDta > 0 ? `DTA/DOC/impostos: R$ ${docDta.toFixed(2).replace('.', ',')}` : '',
+          terceiros > 0 ? `Terceiros/parceiro: R$ ${terceiros.toFixed(2).replace('.', ',')}` : '',
+        ].filter(Boolean)
+        const observacoes = [
+          compra <= 0 ? 'Custo da transportadora ainda não lançado' : '',
+          compra > 0 && !dataRepasse ? 'Fatura da transportadora sem data de pagamento no portal' : '',
+        ].filter(Boolean)
+        linhasModelo.push([
+          dataRec ? { t: 'n', v: serialExcel(dataRec), z: 'dd/mm/yyyy' } : '',
+          [item.cliente, item.awb ? 'Processo ' + item.awb : '', item.fatura ? 'Fatura ' + item.fatura : '', item.servico].filter(Boolean).join(' - '),
+          { t: 'n', v: r2(Number(item.valor_cobranca || 0)), z: fmtMoeda },
+          dataRepasse ? { t: 'n', v: serialExcel(dataRepasse), z: 'dd/mm/yyyy' } : '',
+          partesRepasse.join(' | '),
+          { t: 'n', v: r2(repasse), z: fmtMoeda },
+          { t: 'n', f: `C${linha}-F${linha}`, z: fmtMoeda },
+          '',
+          '',
+          { t: 'n', f: `G${linha}-I${linha}`, z: fmtMoeda },
+          observacoes.join(' | '),
+        ])
+      })
+      const ultima = processos.length + 1
+      linhasModelo.push([
+        'TOTAL', processos.length + ' processo(s)',
+        { t: 'n', f: `SUM(C2:C${ultima})`, z: fmtMoeda }, '', '',
+        { t: 'n', f: `SUM(F2:F${ultima})`, z: fmtMoeda },
+        { t: 'n', f: `SUM(G2:G${ultima})`, z: fmtMoeda }, '',
+        { t: 'n', f: `SUM(I2:I${ultima})`, z: fmtMoeda },
+        { t: 'n', f: `SUM(J2:J${ultima})`, z: fmtMoeda }, '',
+      ])
+
       const XLSX = await import('xlsx')
       const pasta = XLSX.utils.book_new()
+
+      const abaModelo = XLSX.utils.aoa_to_sheet(linhasModelo)
+      abaModelo['!cols'] = [
+        { wch: 14 }, { wch: 55 }, { wch: 16 }, { wch: 14 }, { wch: 50 }, { wch: 16 },
+        { wch: 18 }, { wch: 16 }, { wch: 16 }, { wch: 18 }, { wch: 45 },
+      ]
+      XLSX.utils.book_append_sheet(pasta, abaModelo, 'Intermediações')
 
       const abaResumo = XLSX.utils.json_to_sheet(resumo)
       XLSX.utils.sheet_add_aoa(abaResumo, [
