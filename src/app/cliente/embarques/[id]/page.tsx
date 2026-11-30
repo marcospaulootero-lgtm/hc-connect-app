@@ -81,6 +81,7 @@ export default function DetalheCliente() {
   const [anexosComplementares, setAnexosComplementares] = useState<AnexoComplementar[]>([])
   const [arquivoSelecionado, setArquivoSelecionado] = useState<Record<string, File | null>>({})
   const [enviandoComprovante, setEnviandoComprovante] = useState<Record<string, boolean>>({})
+  const [removendoComprovante, setRemovendoComprovante] = useState<Record<string, boolean>>({}) // HC_REMOVER_COMPROVANTE_ERRADO_V1
 
   useEffect(() => {
     carregar()
@@ -534,6 +535,36 @@ export default function DetalheCliente() {
     return 'Pendente'
   }
 
+  // HC_REMOVER_COMPROVANTE_ERRADO_V1: cliente pode excluir o comprovante enviado por engano enquanto ele não foi processado.
+  function podeRemoverComprovante(fatura: Fatura) {
+    const status = String(fatura.status_pagamento || '').trim().toUpperCase()
+    return !!fatura.comprovante_pagamento && !fatura.recibo_pdf && !fatura.data_pagamento &&
+      ['COMPROVANTE ENVIADO', 'COMPROVANTE REJEITADO'].includes(status)
+  }
+
+  async function removerComprovante(fatura: Fatura) {
+    if (!fatura?.id) return
+    if (!confirm('Excluir o comprovante enviado por engano? Depois você poderá enviar o comprovante correto.')) return
+    setRemovendoComprovante((prev) => ({ ...prev, [fatura.id]: true }))
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) throw new Error('Sessão expirada. Entre novamente no portal.')
+      const resposta = await fetch('/api/comprovantes/remover', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+        body: JSON.stringify({ fatura_id: fatura.id, comprovante_url: fatura.comprovante_pagamento }),
+      })
+      const resultado = await resposta.json().catch(() => ({}))
+      if (!resposta.ok) throw new Error(resultado.error || 'Não foi possível excluir o comprovante.')
+      alert('Comprovante excluído. Agora envie o comprovante correto.')
+      await carregar()
+    } catch (erro: any) {
+      alert(erro?.message || 'Erro ao excluir o comprovante.')
+    } finally {
+      setRemovendoComprovante((prev) => ({ ...prev, [fatura.id]: false }))
+    }
+  }
+
   function podeEnviarComprovante(fatura: Fatura) {
     const status = String(fatura.status_pagamento || '').toUpperCase()
 
@@ -946,6 +977,16 @@ export default function DetalheCliente() {
                                 <a href={fatura.comprovante_pagamento} target="_blank" rel="noopener noreferrer" className="bg-purple-600 hover:bg-purple-500 px-5 py-3 rounded-xl text-white text-sm font-bold text-center">
                                   Ver comprovante enviado
                                 </a>
+                              )}
+                              {podeRemoverComprovante(fatura) && (
+                                <button
+                                  type="button"
+                                  onClick={() => removerComprovante(fatura)}
+                                  disabled={!!removendoComprovante[fatura.id]}
+                                  className="rounded-xl bg-red-700 px-5 py-3 text-sm font-bold text-white hover:bg-red-600 disabled:opacity-50"
+                                >
+                                  {removendoComprovante[fatura.id] ? 'Excluindo...' : 'Excluir comprovante incorreto'}
+                                </button>
                               )}
                             </div>
                           )}

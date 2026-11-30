@@ -4421,6 +4421,7 @@ function conferirDocumentoManualHC(
       return [{
         fatura, embarque, formal, processo, cliente,
         comprovanteUrl, dataComprovante,
+        anexoComprovanteId: fatura.comprovante_pagamento ? null : (anexo?.id || null), // HC_REMOVER_COMPROVANTE_ERRADO_V1
         enviadoPeloCliente: !!fatura.comprovante_pagamento,
         rejeitado, reciboEmitido, podeEmitirRecibo,
         requerConciliacao, reciboOutraFatura, valorBase, valorFormal, valorDivergente,
@@ -4477,6 +4478,34 @@ function conferirDocumentoManualHC(
     if (item.embarque) {
       setAbaAtiva('FATURAS')
       abrirEmissaoRecibo(item.embarque)
+    }
+  }
+
+  // HC_REMOVER_COMPROVANTE_ERRADO_V1: remove o comprovante errado pelo fluxo auditado (hc_documentos_exclusoes).
+  // Não altera data_pagamento, valor_pago nem o financeiro; a fatura volta a aguardar comprovante.
+  async function removerComprovanteDoPainel(item: any) {
+    const url = String(item?.comprovanteUrl || '')
+    const deFatura = !!item?.fatura?.comprovante_pagamento && item.fatura.comprovante_pagamento === url
+    const origem = deFatura ? 'faturas' : 'fatura_arquivos'
+    const id = String(deFatura ? item.fatura.id : item?.anexoComprovanteId || '')
+    if (!url || !id) return alert('Não foi possível identificar o comprovante. Atualize a tela.')
+    if (!confirm('Remover o comprovante da fatura ' + (item.fatura?.numero_fatura || '') + '?\n\n' +
+      'Use quando o cliente enviou o arquivo errado. O arquivo será excluído e o cliente poderá enviar o correto.\n' +
+      'Data de pagamento, valor pago e financeiro não são alterados.')) return
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) throw new Error('Sessão expirada. Faça login novamente.')
+      const resposta = await fetch('/api/admin/faturas/remover-documento', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+        body: JSON.stringify({ origem, id, url }),
+      })
+      const resultado = await resposta.json().catch(() => ({}))
+      if (!resposta.ok) throw new Error(resultado.error || 'Falha ao remover o comprovante.')
+      alert('Comprovante removido. O cliente já pode enviar o correto.' + (resultado.aviso ? '\n\n' + resultado.aviso : ''))
+      await carregar()
+    } catch (erro: any) {
+      alert(erro?.message || 'Não foi possível remover o comprovante.')
     }
   }
 
@@ -10778,6 +10807,16 @@ function conferirDocumentoManualHC(
                       >
                         Abrir processo
                       </button>
+                      {!item.reciboEmitido && (
+                        <button
+                          type="button"
+                          onClick={() => removerComprovanteDoPainel(item)}
+                          className="rounded-lg bg-red-800 px-3 py-2 text-xs font-black text-white hover:bg-red-700"
+                          title="Cliente enviou o comprovante errado: remove para ele enviar o correto"
+                        >
+                          Remover comprovante
+                        </button>
+                      )}
                       {item.reciboOutraFatura?.recibo_pdf && (
                         <Link href={item.reciboOutraFatura.recibo_pdf} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-amber-700 px-3 py-2 text-center text-xs font-black text-amber-200 hover:bg-amber-950/30">
                           Abrir recibo formal
