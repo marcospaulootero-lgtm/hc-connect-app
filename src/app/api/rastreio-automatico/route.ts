@@ -99,7 +99,7 @@ async function processarRastreios(
   let consulta = supabase
     .from('embarques')
     .select(
-      'id, awb, transportadora, status_operacional, proxima_tentativa_rastreio, ultima_atualizacao'
+      'id, awb, transportadora, status_operacional, proxima_tentativa_rastreio, ultima_atualizacao, criado_em'
     )
     .not('awb', 'is', null)
     .not('awb', 'ilike', 'AGUARDANDO AWB%')
@@ -232,6 +232,24 @@ async function processarRastreios(
             .from('embarques')
             .update({
               proxima_tentativa_rastreio: proximaTentativa,
+            })
+            .eq('id', embarque.id)
+        } else {
+          // HC_CRON_ADIAR_FALHAS_V1: AWB com erro não pode ficar sempre no início da fila (o erro não muda
+          // ultima_atualizacao) ocupando as vagas dos embarques ativos.
+          // - "não encontrado" em embarque com mais de 90 dias: DHL apaga o rastreio -> tenta de novo em 30 dias
+          // - "não encontrado" em embarque novo (AWB ainda não ativo na transportadora): próxima noite
+          // - outros erros: 2 dias
+          // O botão "Rastrear" manual continua funcionando a qualquer momento.
+          const naoEncontrado = /no shipment|not found|no result|nao encontrad|não encontrad|"status":\s*404|\b404\b/i.test(String(mensagem))
+          const criadoEm = embarque.criado_em ? new Date(embarque.criado_em).getTime() : NaN
+          const idadeDias = Number.isFinite(criadoEm) ? (Date.now() - criadoEm) / 86400000 : 0
+          const horas = naoEncontrado ? (idadeDias > 90 ? 30 * 24 : 20) : 2 * 24
+
+          await supabase
+            .from('embarques')
+            .update({
+              proxima_tentativa_rastreio: new Date(Date.now() + horas * 60 * 60 * 1000).toISOString(),
             })
             .eq('id', embarque.id)
         }
