@@ -3776,6 +3776,14 @@ export default function EmbarquesPage() {
                     href={linkRastreio(item)}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      // HC_RASTREAR_CARD_ATUALIZA_V1: além de abrir o site da transportadora,
+                      // consulta o rastreio e atualiza o status no portal.
+                      atualizarRastreioImediato(item.id, item.awb).then((ok) => {
+                        if (ok) carregar()
+                      })
+                    }}
+                    title="Abre o site da transportadora e atualiza o status no portal"
                     className="bg-yellow-500 hover:bg-yellow-400 px-4 py-3 rounded-xl text-black font-bold"
                   >
                     Rastrear

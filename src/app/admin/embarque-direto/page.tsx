@@ -545,6 +545,19 @@ async function buscarClienteDaSolicitacao(item: any) {
       setSolicitacoes((atual) => atual.map((s) =>
         String(s.id) === String(item.id) ? { ...s, status: 'CONVERTIDO EM EMBARQUE', embarque_id: novoEmbarque.id, arquivado_admin: true } : s
       ))
+      // HC_RASTREIO_AO_INFORMAR_AWB_V1: embarque convertido com AWB real já consulta o rastreio.
+      try {
+        const { data: { session } } = await supabase.auth.getSession()
+        if (session?.access_token && novoEmbarque?.awb && !/^AGUARDANDO/i.test(String(novoEmbarque.awb))) {
+          await fetch('/api/rastreio', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+            body: JSON.stringify({ embarque_id: novoEmbarque.id }),
+          })
+        }
+      } catch (erroRastreio) {
+        console.warn('Rastreio imediato após conversão não executado:', erroRastreio)
+      }
       router.push('/admin/embarques/' + encodeURIComponent(novoEmbarque.id) + '?editar=1')
     } catch (error: any) {
       console.error('Falha ao converter embarque direto:', error)

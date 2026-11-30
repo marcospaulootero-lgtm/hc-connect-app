@@ -209,14 +209,15 @@ export default function DetalheEmbarquePage() {
       if (erroSalvar) throw new Error(erroSalvar.message)
       if (!salvo || salvo.length !== 1) throw new Error('O AWB mudou em outra sessão. Recarregue o embarque antes de salvar.')
 
-      const { error: erroTimeline } = await supabase.from('timeline_embarques').insert({
-        embarque_id: embarque.id,
+      const { error: erroTimeline } = await inserirTimelinePreservandoStatus(embarque.id, {
         status: 'EDIÇÃO',
         descricao: mudouAwb
           ? `Dados do embarque atualizados. AWB: ${awbAnterior || '-'} -> ${novoAwb || '-'}.`
           : 'Dados gerais do embarque atualizados no detalhe administrativo.',
       })
       if (erroTimeline) console.warn('Dados salvos, mas a timeline não foi atualizada:', erroTimeline)
+      // HC_RASTREIO_AO_INFORMAR_AWB_V1: AWB novo informado aqui (ex.: embarque criado por cotação) já consulta o rastreio.
+      if (mudouAwb && novoAwb && !awbPendente(novoAwb)) await rastrearSilencioso(embarque.id)
       setEditandoDados(false)
       window.history.replaceState(null, '', window.location.pathname)
       await carregar()
