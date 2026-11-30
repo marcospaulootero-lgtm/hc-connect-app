@@ -9,6 +9,7 @@ import { supabase } from '@/lib/supabaseClient'
 import { itemCanceladoNaFatura } from '@/lib/itemFaturaTransportadora'
 import AdminRealtimeAlerts from '@/components/AdminRealtimeAlerts'
 import AdminUsuariosOnline from '@/components/AdminUsuariosOnline'
+import ArmazenamentoSupabase from '@/components/ArmazenamentoSupabase' // HC_ARMAZENAMENTO_SUPABASE_V1
 import { carregarAliasesClientes, mapaAliasesClientes, nomeCanonicoCliente, normalizarIdentidade, nomeExibicaoPreferido } from '@/lib/identidade'
 
 type PeriodoGrafico = '7D' | '30D' | 'MES_ATUAL' | 'MES_ANTERIOR'
@@ -1779,6 +1780,8 @@ export default function DashboardPage() {
             ))}
           </div>
         </section>
+
+        <ArmazenamentoSupabase />
 
         <details id="detalhes-meta-hc" className="mb-5 scroll-mt-6 rounded-2xl border border-violet-500/30 bg-[#071225] p-5 text-slate-200">
           <summary className="cursor-pointer font-black text-violet-200">Como a meta foi calculada • Histórico por ano</summary>
