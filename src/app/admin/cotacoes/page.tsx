@@ -1542,9 +1542,11 @@ export default function CotacoesAdminPage() {
               <a
                 href={`/admin/cotacoes/nova?duplicar=${encodeURIComponent(String(menuAcoes.item.id))}`}
                 onClick={fecharMenuAcoes}
-                className="block w-full rounded-xl px-3 py-2 text-left text-sm font-black text-cyan-300 hover:bg-cyan-950/30"
+                className="mt-1 block w-full rounded-xl border px-3 py-2 text-left text-sm font-black"
+                style={{ background: '#0e7490', borderColor: '#22d3ee', color: '#fff' }}
+                title="Cria uma cópia independente desta cotação (a original não muda)"
               >
-                ⧉ Duplicar cotação
+                ⧉ Duplicar cotação (criar cópia)
               </a>
 
               {menuAcoes.item.status === 'COTAÇÃO DISPONÍVEL' && !menuAcoes.item.embarque_id ? (
