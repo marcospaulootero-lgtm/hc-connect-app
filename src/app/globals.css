@@ -293,3 +293,16 @@ html {
   font-size: 0.9375rem; /* ~16px */
   line-height: 1.35rem;
 }
+
+/* HC_TABELA_FATURAS_COMPACTA_V1: botões e links compactos na tabela "Faturas por embarque". */
+.hc-tabela-faturas td button,
+.hc-tabela-faturas td a {
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.2;
+  border-radius: 8px;
+}
+
+.hc-tabela-faturas td {
+  font-size: 13px;
+}

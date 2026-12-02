@@ -11178,7 +11178,8 @@ function conferirDocumentoManualHC(
         </div>
 
         <div className="w-full overflow-x-auto">
-          <table className="w-full min-w-[2380px] border-collapse text-xs lg:text-sm [&_th]:border-b [&_th]:border-blue-900 [&_th]:px-3 [&_th]:py-3 [&_th]:text-left [&_th]:font-black [&_th]:text-slate-300 [&_td]:px-3 [&_td]:py-4 [&_td]:align-middle">
+          {/* HC_TABELA_FATURAS_COMPACTA_V1: 17 colunas viraram 10 para caber na tela sem letra miúda. */}
+          <table className="hc-tabela-faturas w-full min-w-[1200px] border-collapse text-sm [&_th]:border-b [&_th]:border-blue-900 [&_th]:px-3 [&_th]:py-3 [&_th]:text-left [&_th]:font-black [&_th]:text-slate-300 [&_td]:px-3 [&_td]:py-4 [&_td]:align-middle">
             <thead>
               <tr>
                 <th className="w-[54px]">
@@ -11190,17 +11191,10 @@ function conferirDocumentoManualHC(
                     disabled={idsElegiveisArquivamentoLote.length === 0 || arquivandoFaturasLote}
                   />
                 </th>
-                <th>AWB</th>
-                <th>Cliente</th>
-                <th>Serviço</th>
-                <th>Status</th>
-                <th>Valor fechado</th>
-                <th>Cotação / Docs</th>
-                <th>Nº Fatura</th>
-                <th>Vencimento</th>
-                <th>Visível</th>
-                <th>Vinculada a</th>
-                <th>Visualização</th>
+                <th>Processo</th>
+                <th>Valor</th>
+                <th>Fatura nº</th>
+                <th>Cliente / acesso</th>
                 <th>Fatura</th>
                 <th>Recibo</th>
                 <th>Comprovante</th>
@@ -11255,19 +11249,18 @@ function conferirDocumentoManualHC(
                           }}
                         />
                       </td>
-                      <td className="font-black text-blue-400 whitespace-nowrap">{embarque.awb || '-'}</td>
-                      <td>
-                        <strong>{embarque.cliente_final || embarque.importador || '-'}</strong>
-                        <p className="text-slate-500 text-xs mt-1">{embarque.transportadora || '-'}</p>
-                      </td>
-                      <td>
-                        <strong>{embarque.servico || '-'}</strong>
-                        <p className="text-slate-500 text-xs mt-1">
+                      <td className="min-w-[230px]">
+                        <p className="font-black text-blue-400 whitespace-nowrap">{embarque.awb || '-'}</p>
+                        <p className="mt-1 font-bold">{embarque.cliente_final || embarque.importador || '-'}</p>
+                        <p className="text-slate-400 text-xs mt-1">
+                          {embarque.transportadora || '-'} • {embarque.servico || '-'}
+                        </p>
+                        <p className="text-slate-500 text-xs">
                           {embarque.origem || '-'} → {embarque.destino || '-'}
                         </p>
-                      </td>
-                      <td>
-                        <StatusBadge status={embarque.status_operacional || '-'} />
+                        <div className="mt-2">
+                          <StatusBadge status={embarque.status_operacional || '-'} />
+                        </div>
                       </td>
                       <td>
                         <strong className="text-green-400">{moedaFechada(embarque, financeiro)}</strong>
@@ -11276,9 +11269,7 @@ function conferirDocumentoManualHC(
                           {embarque.taxa_conversao ? ` • tx ${embarque.taxa_conversao}` : ''}
                           {embarque.spread ? ` • spread ${embarque.spread}%` : ''}
                         </p>
-                      </td>
-                      <td>
-                        <div className="flex flex-col gap-1">
+                        <div className="mt-2 flex flex-col gap-1">
                           <span className={cotacoes.length > 0 ? 'text-green-400 font-black' : 'text-yellow-400 font-black'}>
                             {cotacoes.length > 0 ? `${cotacoes.length} cotação(ões)` : 'Sem cotação'}
                           </span>
@@ -11292,11 +11283,13 @@ function conferirDocumentoManualHC(
                             🗄️ Arquivada
                           </p>
                         )}
+                        <p className="mt-1 text-xs text-slate-400">Venc. {dataBR(normalizarData(vencimentoFinanceiro(financeiro)))}</p>
+                        <p className={'text-xs ' + (fatura?.visivel_cliente ? 'text-green-400' : 'text-slate-500')}>
+                          {fatura?.visivel_cliente ? 'Visível ao cliente' : 'Oculta do cliente'}
+                        </p>
                       </td>
-                      <td>{dataBR(normalizarData(vencimentoFinanceiro(financeiro)))}</td>
-                      <td>{fatura?.visivel_cliente ? 'Sim' : 'Não'}</td>
 
-                      <td className="min-w-[230px]">
+                      <td className="min-w-[210px]">
                         {usuariosVinculados.length > 0 ? (
                           <div className="flex flex-col gap-2">
                             {usuariosVinculados.map((usuario) => (
@@ -11328,18 +11321,9 @@ function conferirDocumentoManualHC(
                         >
                           Gerenciar vínculos
                         </button>
-                      </td>
 
-                      <td className="min-w-[260px]">
-                        {!fatura?.id ? (
-                          <span className="text-slate-500">
-                            -
-                          </span>
-                        ) : usuariosVinculados.length === 0 ? (
-                          <span className="text-slate-500">
-                            Sem login para acompanhar
-                          </span>
-                        ) : (
+                        <div className="mt-2">
+                        {!fatura?.id || usuariosVinculados.length === 0 ? null : (
                           <div className="flex flex-col gap-2">
                             {usuariosVinculados.map((usuario) => {
                               const visualizacao =
@@ -11399,11 +11383,12 @@ function conferirDocumentoManualHC(
                             })}
                           </div>
                         )}
+                        </div>
                       </td>
 
-                      <td>
+                      <td className="min-w-[180px]">
                         {fatura?.arquivo_pdf ? (
-                          <div className="flex flex-col gap-2">
+                          <div className="grid grid-cols-2 gap-1">
                             <Link
                               href={fatura.arquivo_pdf}
                               target="_blank"
@@ -11836,7 +11821,7 @@ function conferirDocumentoManualHC(
 
                     {pacoteAberto && (
                       <tr className="border-b border-blue-900/80 bg-[#020817]">
-                        <td colSpan={14} className="p-5">
+                        <td colSpan={10} className="p-5">
                           <div className="grid grid-cols-1 xl:grid-cols-4 gap-5">
                             <div className="rounded-2xl border border-blue-900 bg-[#071225] p-5">
                               <h3 className="text-xl font-black mb-4 text-blue-300">Dados para faturar</h3>
