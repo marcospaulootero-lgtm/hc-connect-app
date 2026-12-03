@@ -4692,6 +4692,17 @@ export default function FinanceiroPage() {
     return `${mesRef}-${String(ultimoDia).padStart(2, '0')}`
   }
 
+  // HC_EMPRESTIMO_POR_CATEGORIA_V1: parcela lançada como "Despesa da empresa" com categoria Empréstimos conta como empréstimo
+  // no resultado (antes caía em Despesas e Empréstimos aparecia R$ 0,00). O total de saídas não muda.
+  function ehPagamentoEmprestimo(item: any) {
+    if (item?.tipo === 'PAGAMENTO_EMPRESTIMO') return true
+    return item?.tipo === 'DESPESA' && normalizarBusca(item?.categoria || '').includes('EMPRESTIMO')
+  }
+
+  function ehDespesaComum(item: any) {
+    return item?.tipo === 'DESPESA' && !ehPagamentoEmprestimo(item)
+  }
+
   function calcularResultadoDoMes(mesRef: string) {
     const processosPagosMes = lancamentos
       .filter(
@@ -4733,7 +4744,7 @@ export default function FinanceiroPage() {
     const despesasPagas = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'DESPESA' &&
+          ehDespesaComum(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -4742,7 +4753,7 @@ export default function FinanceiroPage() {
     const emprestimosPagos = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'PAGAMENTO_EMPRESTIMO' &&
+          ehPagamentoEmprestimo(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -4751,7 +4762,7 @@ export default function FinanceiroPage() {
     const despesasCaixa = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'DESPESA' &&
+          ehDespesaComum(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_caixa !== false
       )
@@ -4760,7 +4771,7 @@ export default function FinanceiroPage() {
     const emprestimosCaixa = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'PAGAMENTO_EMPRESTIMO' &&
+          ehPagamentoEmprestimo(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_caixa !== false
       )
@@ -5417,7 +5428,7 @@ export default function FinanceiroPage() {
     const despesasPagas = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'DESPESA' &&
+          ehDespesaComum(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -5426,7 +5437,7 @@ export default function FinanceiroPage() {
     const emprestimosPagos = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'PAGAMENTO_EMPRESTIMO' &&
+          ehPagamentoEmprestimo(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -5435,7 +5446,7 @@ export default function FinanceiroPage() {
     const despesasCaixa = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'DESPESA' &&
+          ehDespesaComum(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_caixa !== false
       )
@@ -5444,7 +5455,7 @@ export default function FinanceiroPage() {
     const emprestimosCaixa = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'PAGAMENTO_EMPRESTIMO' &&
+          ehPagamentoEmprestimo(item) &&
           statusMovimento(item) === 'PAGO' &&
           item.impacta_caixa !== false
       )
@@ -5453,7 +5464,7 @@ export default function FinanceiroPage() {
     const despesasPendentes = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'DESPESA' &&
+          ehDespesaComum(item) &&
           statusMovimento(item) !== 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -5462,7 +5473,7 @@ export default function FinanceiroPage() {
     const emprestimosPendentes = movimentosMes
       .filter(
         (item) =>
-          item.tipo === 'PAGAMENTO_EMPRESTIMO' &&
+          ehPagamentoEmprestimo(item) &&
           statusMovimento(item) !== 'PAGO' &&
           item.impacta_resultado !== false
       )
@@ -8570,78 +8581,78 @@ export default function FinanceiroPage() {
 
       {abaPrincipal === 'FUNDO' && (
         <section className="space-y-5">
-          <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm">
-            <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 text-white lg:p-7">
-              <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-                <div className="max-w-3xl">
-                  <p className="text-xs font-black uppercase tracking-[0.24em] text-blue-200">Caixa & conciliação</p>
-                  <h2 className="mt-2 text-3xl font-black tracking-tight">Caixa real, reserva e conciliação</h2>
-                  <p className="mt-2 text-sm font-semibold leading-6 text-slate-300">
-                    Reserva é destinação do dinheiro que já existe: não aumenta o saldo bancário. O caixa livre é o saldo real dos bancos menos obrigações identificadas e menos a reserva protegida.
-                  </p>
-                </div>
-
-                <div className={`rounded-2xl border px-5 py-4 text-center ${
-                  resumoConciliacaoBancaria.status === 'CONCILIADO'
-                    ? 'border-emerald-400/30 bg-emerald-400/10'
-                    : ['A CONFERIR', 'A CONCILIAR'].includes(resumoConciliacaoBancaria.status)
-                      ? 'border-amber-400/30 bg-amber-400/10'
-                      : 'border-blue-400/30 bg-blue-400/10'
-                }`}>
-                  <p className="text-[11px] font-black uppercase tracking-[0.18em] text-slate-300">Status da conciliação</p>
-                  <p className={`mt-1 text-xl font-black ${
-                    resumoConciliacaoBancaria.status === 'CONCILIADO'
-                      ? 'text-emerald-300'
-                      : ['A CONFERIR', 'A CONCILIAR'].includes(resumoConciliacaoBancaria.status)
-                        ? 'text-amber-300'
-                        : 'text-blue-300'
-                  }`}>
-                    {resumoConciliacaoBancaria.status}
-                  </p>
-                </div>
+          {/* HC_CAIXA_FUNDO_SIMPLES_V1: bancos primeiro, conferência em uma linha e o resto recolhido. */}
+          <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-600">Caixa & Fundo</p>
+                <h2 className="mt-1 text-2xl font-black text-slate-950">Bancos e conferência do caixa</h2>
+                <p className="mt-1 text-sm font-semibold text-slate-500">
+                  Quanto tem nos bancos, quanto o portal esperava que tivesse e a diferença entre os dois.
+                </p>
               </div>
+              <span className={`rounded-full border px-4 py-2 text-xs font-black ${
+                resumoConciliacaoBancaria.status === 'CONCILIADO'
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : ['A CONFERIR', 'A CONCILIAR'].includes(resumoConciliacaoBancaria.status)
+                    ? 'border-amber-300 bg-amber-50 text-amber-800'
+                    : 'border-blue-300 bg-blue-50 text-blue-700'
+              }`}>
+                {resumoConciliacaoBancaria.status}
+              </span>
+            </div>
 
-              <div className="mt-7 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
-                <div className="rounded-2xl border border-blue-400/30 bg-blue-400/10 p-5 backdrop-blur">
-                  <p className="text-xs font-black uppercase tracking-wide text-blue-200">Saldo bancário real</p>
-                  <p className="mt-2 text-2xl font-black text-white">
-                    {resumoPosicaoAtual.possuiContas ? moeda(resumoPosicaoAtual.saldoBancarioReal) : 'Não informado'}
-                  </p>
-                  <p className="mt-1 text-xs font-semibold text-blue-200">Dinheiro efetivamente informado nas contas da HC</p>
-                </div>
-
-                <div className="rounded-2xl border border-red-400/30 bg-red-400/10 p-5 backdrop-blur">
-                  <p className="text-xs font-black uppercase tracking-wide text-red-200">Compromissos operacionais</p>
-                  <p className="mt-2 text-2xl font-black text-red-200">{moeda(resumoPosicaoAtual.compromissosOperacionais)}</p>
-                  <p className="mt-1 text-xs font-semibold text-red-200">Faturas DHL/FedEx em aberto + terceiros ainda não pagos</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/[0.07] p-5 backdrop-blur">
-                  <p className="text-xs font-black uppercase tracking-wide text-slate-400">Reserva protegida</p>
-                  <p className="mt-2 text-2xl font-black text-blue-300">{moeda(resumoPosicaoAtual.reservaProtegida)}</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-400">Reserva física constituída após a base de 17/08/2026</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/[0.07] p-5 backdrop-blur">
-                  <p className="text-xs font-black uppercase tracking-wide text-slate-400">Caixa livre atual</p>
-                  <p className={`mt-2 text-2xl font-black ${resumoPosicaoAtual.caixaLivreAtual > 0 ? 'text-emerald-300' : 'text-red-300'}`}>
-                    {moeda(resumoPosicaoAtual.caixaLivreAtual)}
-                  </p>
-                  <p className="mt-1 text-xs font-semibold text-slate-400">Saldo bancário - compromissos - reserva protegida</p>
-                </div>
-
-                <div className="rounded-2xl border border-white/10 bg-white/[0.07] p-5 backdrop-blur">
-                  <p className="text-xs font-black uppercase tracking-wide text-slate-400">Saldo esperado desde a base</p>
-                  <p className={`mt-2 text-2xl font-black ${resumoConciliacaoBancaria.saldoEsperado >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
-                    {moeda(resumoConciliacaoBancaria.saldoEsperado)}
-                  </p>
-                  <p className="mt-1 text-xs font-semibold text-slate-400">Base 17/08/2026 + movimentos reais posteriores</p>
-                </div>
+            <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                <p className="text-xs font-black uppercase tracking-wide text-slate-500">Saldo nos bancos</p>
+                <p className="mt-2 text-3xl font-black text-slate-950">
+                  {resumoPosicaoAtual.possuiContas ? moeda(resumoPosicaoAtual.saldoBancarioReal) : 'Não informado'}
+                </p>
+                <p className="mt-2 text-sm font-semibold text-slate-500">
+                  {resumoPosicaoAtual.possuiContas ? `${contasBancarias.length} conta(s) cadastrada(s)` : 'Cadastre as contas abaixo'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
+                <p className="text-xs font-black uppercase tracking-wide text-blue-700">Esperado pelo portal</p>
+                <p className="mt-2 text-3xl font-black text-blue-800">{moeda(resumoConciliacaoBancaria.saldoEsperado)}</p>
+                <p className="mt-2 text-sm font-semibold text-blue-900">Saldo de 17/08/2026 + o que entrou e saiu depois</p>
+              </div>
+              <div className={`rounded-2xl border p-5 ${
+                !resumoConciliacaoBancaria.possuiContas
+                  ? 'border-slate-200 bg-slate-50'
+                  : Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO
+                    ? 'border-emerald-200 bg-emerald-50'
+                    : 'border-amber-200 bg-amber-50'
+              }`}>
+                <p className="text-xs font-black uppercase tracking-wide text-slate-600">Diferença</p>
+                <p className={`mt-2 text-3xl font-black ${
+                  !resumoConciliacaoBancaria.possuiContas
+                    ? 'text-slate-400'
+                    : Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO
+                      ? 'text-emerald-700'
+                      : 'text-amber-700'
+                }`}>
+                  {resumoConciliacaoBancaria.possuiContas ? moeda(resumoConciliacaoBancaria.diferenca) : '—'}
+                </p>
+                <p className="mt-2 text-sm font-semibold text-slate-600">
+                  {!resumoConciliacaoBancaria.possuiContas
+                    ? 'Precisa do saldo dos bancos'
+                    : Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO
+                      ? 'Bancos batem com o portal'
+                      : 'Conferir lançamentos (veja "Como o portal calcula")'}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+                <p className="text-xs font-black uppercase tracking-wide text-emerald-700">Caixa livre</p>
+                <p className="mt-2 text-3xl font-black text-emerald-800">{moeda(resumoPosicaoAtual.caixaLivreAtual)}</p>
+                <p className="mt-2 text-sm font-semibold text-emerald-900">
+                  Bancos − contas a pagar ({moeda(resumoPosicaoAtual.compromissosOperacionais)}) − reserva ({moeda(resumoPosicaoAtual.reservaProtegida)})
+                </p>
               </div>
             </div>
 
             {(erroCompromissosCaixa || resumoPosicaoAtual.qtdFaturasMoedaNaoBRL > 0) && (
-              <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 text-amber-100">
+              <div className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-900">
                 <p className="font-black">Caixa livre bloqueado para novas reservas</p>
                 <p className="mt-1 text-sm font-semibold">
                   {erroCompromissosCaixa
@@ -8652,7 +8663,7 @@ export default function FinanceiroPage() {
             )}
           </section>
 
-          <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.08fr_0.92fr]">
+          <section className="grid grid-cols-1 gap-5">
             <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div>
@@ -8685,56 +8696,6 @@ export default function FinanceiroPage() {
                   </p>
                 </div>
               )}
-
-              <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_auto]">
-                <div>
-                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Banco</label>
-                  <input
-                    value={formContaBancaria.banco}
-                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, banco: e.target.value })}
-                    placeholder="Ex.: Itaú"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Conta / identificação</label>
-                  <input
-                    value={formContaBancaria.nome_conta}
-                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, nome_conta: e.target.value })}
-                    placeholder="Ex.: Conta corrente HC"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Saldo atual R$</label>
-                  <input
-                    value={formatarEntradaValorBR(formContaBancaria.saldo_atual)}
-                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, saldo_atual: formatarEntradaValorBR(e.target.value) })}
-                    placeholder="0,00"
-                    inputMode="decimal"
-                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-black outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div className="flex items-end gap-2">
-                  <button
-                    type="button"
-                    onClick={salvarContaBancaria}
-                    disabled={salvandoContaBancaria || loadingContasBancarias}
-                    className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-50"
-                  >
-                    {salvandoContaBancaria ? 'Salvando...' : editandoContaBancariaId ? 'Atualizar' : 'Adicionar'}
-                  </button>
-                  {editandoContaBancariaId && (
-                    <button
-                      type="button"
-                      onClick={limparFormContaBancaria}
-                      className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50"
-                    >
-                      Cancelar
-                    </button>
-                  )}
-                </div>
-              </div>
 
               <div className="mt-6 overflow-hidden rounded-2xl border border-slate-200">
                 {loadingContasBancarias ? (
@@ -8820,24 +8781,65 @@ export default function FinanceiroPage() {
                 )}
               </div>
 
-              {resumoConciliacaoBancaria.possuiContas && (
-                <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="text-[11px] font-black uppercase text-slate-400">Total nos bancos</p>
-                    <p className="mt-1 text-xl font-black text-slate-950">{moeda(resumoConciliacaoBancaria.saldoBancarioReal)}</p>
-                  </div>
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                    <p className="text-[11px] font-black uppercase text-slate-400">Saldo esperado desde a base</p>
-                    <p className="mt-1 text-xl font-black text-slate-950">{moeda(resumoConciliacaoBancaria.saldoEsperado)}</p>
-                  </div>
-                  <div className={`rounded-2xl border p-4 ${Math.abs(resumoConciliacaoBancaria.diferenca) <= 1 ? 'border-emerald-200 bg-emerald-50' : 'border-amber-200 bg-amber-50'}`}>
-                    <p className="text-[11px] font-black uppercase text-slate-500">Diferença a conciliar</p>
-                    <p className={`mt-1 text-xl font-black ${Math.abs(resumoConciliacaoBancaria.diferenca) <= 1 ? 'text-emerald-700' : 'text-amber-700'}`}>
-                      {moeda(resumoConciliacaoBancaria.diferenca)}
-                    </p>
-                  </div>
+              <details
+                className="mt-5 rounded-2xl border border-blue-100 bg-blue-50/40"
+                open={!!editandoContaBancariaId || contasBancarias.length === 0}
+              >
+                <summary className="cursor-pointer select-none px-4 py-3 text-sm font-black text-blue-800">
+                  {editandoContaBancariaId ? 'Editando conta bancária' : '+ Adicionar conta bancária'}
+                </summary>
+                <div className="p-4 pt-1">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_auto]">
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Banco</label>
+                  <input
+                    value={formContaBancaria.banco}
+                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, banco: e.target.value })}
+                    placeholder="Ex.: Itaú"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                  />
                 </div>
-              )}
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Conta / identificação</label>
+                  <input
+                    value={formContaBancaria.nome_conta}
+                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, nome_conta: e.target.value })}
+                    placeholder="Ex.: Conta corrente HC"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Saldo atual R$</label>
+                  <input
+                    value={formatarEntradaValorBR(formContaBancaria.saldo_atual)}
+                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, saldo_atual: formatarEntradaValorBR(e.target.value) })}
+                    placeholder="0,00"
+                    inputMode="decimal"
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-black outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={salvarContaBancaria}
+                    disabled={salvandoContaBancaria || loadingContasBancarias}
+                    className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-black text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    {salvandoContaBancaria ? 'Salvando...' : editandoContaBancariaId ? 'Atualizar' : 'Adicionar'}
+                  </button>
+                  {editandoContaBancariaId && (
+                    <button
+                      type="button"
+                      onClick={limparFormContaBancaria}
+                      className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700 hover:bg-slate-50"
+                    >
+                      Cancelar
+                    </button>
+                  )}
+                </div>
+              </div>
+                </div>
+              </details>
             </section>
 
             <section
@@ -9074,7 +9076,11 @@ export default function FinanceiroPage() {
               </p>
             </section>
 
-            <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+            <details className="rounded-[24px] border border-slate-200 bg-white shadow-sm">
+              <summary className="cursor-pointer select-none p-5 text-sm font-black text-slate-700">
+                Reserva da HC (meta de 50% do resultado): constituída {moeda(resumoPosicaoAtual.reservaConstituida)} · pendente {moeda(resumoPosicaoAtual.reservaPendente)}
+              </summary>
+            <section className="p-6 pt-0">
               <div>
                 <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Reserva e proteção</p>
                 <h3 className="mt-1 text-xl font-black text-slate-950">Meta de reserva da HC</h3>
@@ -9144,9 +9150,14 @@ export default function FinanceiroPage() {
                 </div>
               </div>
             </section>
+            </details>
           </section>
 
-          <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+          <details className="rounded-[24px] border border-slate-200 bg-white shadow-sm">
+            <summary className="cursor-pointer select-none p-5 text-sm font-black text-slate-700">
+              Como o portal calcula o saldo esperado (use quando houver diferença)
+            </summary>
+          <section className="p-6 pt-0">
             <div>
               <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Formação do cálculo</p>
               <h3 className="mt-1 text-xl font-black text-slate-950">Como o HC Connect chega ao saldo esperado</h3>
@@ -9193,6 +9204,7 @@ export default function FinanceiroPage() {
               </div>
             )}
           </section>
+          </details>
 
           {renderFormularioMovimento(
             'Nova movimentação / ajuste de caixa',
@@ -9208,7 +9220,7 @@ export default function FinanceiroPage() {
         // HC_RESULTADO_MENSAL_SIMPLES_V1: uma conta só, de cima para baixo. Mesmos números de calcularResultadoDoMes.
         const rg: any = resultadoGeral
         const repasseMes = Number(rg.valorRecebido || 0) - Number(rg.valorRecebidoSemCusto || 0) - Number(rg.profitRecebido || 0)
-        const despesasEmpCaixa = Number(rg.saidasCaixaMes || 0) - Number(rg.retiradasMes || 0) - Number(rg.saidasFundoMes || 0) - Number(rg.ajustesNegativosMes || 0)
+        const despesasEmpCaixa = Number(rg.saidasCaixaMes || 0) - Number(rg.retiradasTotal || 0) - Number(rg.saidasFundoMes || 0) - Number(rg.ajustesNegativosMes || 0)
         const ajusteSoResultado = Number(rg.saidasResultado || 0) - despesasEmpCaixa
         const mudarMes = (delta: number) => {
           const [a, m] = String(mesResultado || mesAtualFinanceiro()).split('-').map(Number)
