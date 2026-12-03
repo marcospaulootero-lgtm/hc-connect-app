@@ -609,7 +609,8 @@ export default function FaturasTransportadorasPage() {
   }
 
   function hojeISO() {
-    return new Date().toISOString().slice(0, 10)
+    // HC_HOJE_FUSO_BR_V1: data de hoje no horário de Brasília (toISOString usa UTC e virava o dia às 21h).
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date())
   }
 
   function situacaoAutomatica(item: FaturaTransportadora) {
