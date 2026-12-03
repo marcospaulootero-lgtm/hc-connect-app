@@ -7490,288 +7490,285 @@ export default function FinanceiroPage() {
             ? 'bg-amber-500'
             : 'bg-red-500'
 
+    // HC_PAINEL_DO_ANO_V1: painel do ano em 4 perguntas (tenho, vai entrar, vai sair, sobra) + tabela mês a mês.
+    // Só reorganiza a tela: todos os números vêm dos cálculos que já existiam.
+    const anoPainel = String(anoExtrato || '').toUpperCase() === 'TODOS' || !anoFinanceiroPermitido(anoExtrato)
+      ? String(new Date().getFullYear())
+      : String(anoExtrato)
+    const mesAtualPainel = mesAtualFinanceiro()
+    let acumuladoPainel = 0
+    const mesesPainel = Array.from({ length: 12 }, (_, i) => {
+      const mesRef = `${anoPainel}-${String(i + 1).padStart(2, '0')}`
+      const r = calcularResultadoDoMes(mesRef)
+      const entrou = Number(r.valorRecebido || 0)
+      const repasse = (r.processosDetalhados || []).reduce((acc: number, item: any) => acc + calcularCustos(item), 0)
+      const despesas = Number(r.saidasCaixaMes || 0) - Number(r.retiradasMes || 0) - Number(r.saidasFundoMes || 0) - Number(r.ajustesNegativosMes || 0)
+      const retiradas = Number(r.retiradasMes || 0)
+      const outros = Number(r.entradasCaixaMes || 0) - Number(r.saidasFundoMes || 0) - Number(r.ajustesNegativosMes || 0)
+      const sobrou = entrou - repasse - despesas - retiradas + outros
+      const temMovimento = entrou !== 0 || repasse !== 0 || despesas !== 0 || retiradas !== 0 || outros !== 0
+      if (temMovimento || mesRef <= mesAtualPainel) acumuladoPainel += sobrou
+      return { mesRef, entrou, repasse, despesas, retiradas, outros, sobrou, acumulado: acumuladoPainel, semCusto: r.semCusto, processos: r.processos, futuro: mesRef > mesAtualPainel && !temMovimento }
+    })
+    const totalPainel = mesesPainel.reduce(
+      (acc, m) => ({
+        entrou: acc.entrou + m.entrou,
+        repasse: acc.repasse + m.repasse,
+        despesas: acc.despesas + m.despesas,
+        retiradas: acc.retiradas + m.retiradas,
+        outros: acc.outros + m.outros,
+        sobrou: acc.sobrou + m.sobrou,
+        semCusto: acc.semCusto + Number(m.semCusto || 0),
+      }),
+      { entrou: 0, repasse: 0, despesas: 0, retiradas: 0, outros: 0, sobrou: 0, semCusto: 0 }
+    )
+    const nomesMesesPainel = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']
+
+    const aReceber = lancamentos.filter((item) => ['EM ABERTO', 'ATRASADO'].includes(statusCobranca(item)))
+    const atrasados = aReceber.filter((item) => statusCobranca(item) === 'ATRASADO')
+    const emContestacao = lancamentos.filter((item) => statusCobranca(item) === 'EM CONTESTAÇÃO')
+    const somaCobranca = (lista: any[]) => lista.reduce((acc, item) => acc + Number(item.valor_cobranca || 0), 0)
+    const totalAReceber = somaCobranca(aReceber)
+    const totalAtrasado = somaCobranca(atrasados)
+    const totalAPagar = Number(resumoPosicaoAtual.compromissosOperacionais || 0)
+    const tenhoHoje = Number(resumoPosicaoAtual.saldoBancarioReal || 0)
+    const temSaldoBanco = resumoPosicaoAtual.possuiContas
+    const sobraPrevista = tenhoHoje + totalAReceber - totalAPagar
+    const dataSaldoBanco = contasBancarias
+      .map((c: any) => normalizarData(c.data_referencia))
+      .filter(Boolean)
+      .sort()[0]
+
+    const irParaMes = (mesRef: string) => {
+      setAnoFinanceiro(mesRef.slice(0, 4))
+      setMesResultado(mesRef)
+      mudarAbaPrincipal('RESULTADO')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+
+    const alertasPainel = [
+      !temSaldoBanco && {
+        cor: 'blue', titulo: 'Saldo dos bancos não informado',
+        detalhe: 'Cadastre o saldo de cada conta em Caixa & Fundo para o portal calcular o "Tenho hoje" e a sobra prevista.',
+        valor: '', acao: () => mudarAbaPrincipal('FUNDO'),
+      },
+      atrasados.length > 0 && {
+        cor: 'red', titulo: `${atrasados.length} fatura(s) de cliente atrasada(s)`,
+        detalhe: 'Vencidas e ainda sem recebimento. Cobrar o cliente.',
+        valor: moeda(totalAtrasado), acao: () => { mudarAbaPrincipal('PROCESSOS'); mudarAba('ATRASADO') },
+      },
+      totalAPagar > 0 && {
+        cor: 'amber', titulo: 'Faturas DHL/FedEx e terceiros a pagar',
+        detalhe: `Transportadoras ${moeda(resumoPosicaoAtual.compromissoTransportadoras)} · Terceiros ${moeda(resumoPosicaoAtual.compromissoTerceiros)}`,
+        valor: moeda(totalAPagar), acao: () => { window.location.href = '/admin/faturas-transportadoras' },
+      },
+      Number(resumoDono.qtdProcessosSemCompra || 0) > 0 && {
+        cor: 'amber', titulo: `${resumoDono.qtdProcessosSemCompra} processo(s) recebido(s) sem custo lançado`,
+        detalhe: 'Enquanto o custo não é lançado, a sobra desses meses aparece maior do que é.',
+        valor: moeda(resumoDono.valorRecebidoSemCompra), acao: () => { mudarAbaPrincipal('PROCESSOS'); filtrarAguardandoCusto() },
+      },
+      (Number(resumoDono.saldoMarcos || 0) < 0 || Number(resumoDono.saldoHerica || 0) < 0) && {
+        cor: 'red', titulo: 'Retiradas acima da parte dos sócios',
+        detalhe: `Saldo Marcos ${moeda(resumoDono.saldoMarcos)} · Hérica ${moeda(resumoDono.saldoHerica)}`,
+        valor: '', acao: () => mudarAbaPrincipal('SOCIOS'),
+      },
+      emContestacao.length > 0 && {
+        cor: 'slate', titulo: `${emContestacao.length} processo(s) em contestação`,
+        detalhe: 'Ficam fora do "vai entrar" até a contestação ser resolvida.',
+        valor: moeda(somaCobranca(emContestacao)), acao: () => mudarAbaPrincipal('PROCESSOS'),
+      },
+    ].filter(Boolean) as { cor: string; titulo: string; detalhe: string; valor: string; acao: () => void }[]
+
+    const corAlerta: Record<string, string> = {
+      red: 'border-red-200 bg-red-50 text-red-800',
+      amber: 'border-amber-200 bg-amber-50 text-amber-800',
+      blue: 'border-blue-200 bg-blue-50 text-blue-800',
+      slate: 'border-slate-200 bg-slate-50 text-slate-800',
+    }
+    const corValor = (v: number) => (v < 0 ? 'text-red-700' : v > 0 ? 'text-emerald-700' : 'text-slate-400')
+    const celula = (v: number, negativo = false) => (v === 0 ? '—' : moeda(negativo ? -v : v))
+
     return (
       <section className="space-y-5">
-        <section className="overflow-hidden rounded-[28px] border border-slate-200 bg-white shadow-sm">
-          <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-blue-950 p-6 text-white lg:p-7">
-            <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-              <div className="max-w-3xl">
-                <p className="text-xs font-black uppercase tracking-[0.24em] text-blue-200">
-                  Visão executiva
-                </p>
-                <h2 className="mt-2 text-3xl font-black tracking-tight">Saúde financeira da HC</h2>
-                <p className="mt-2 text-sm font-semibold leading-6 text-slate-300">
-                  Uma leitura direta para decidir caixa, obrigações e retiradas sem repetir os mesmos números em vários blocos.
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <select
-                  value={anoExtrato}
-                  onChange={(e) => {
-                    setAnoFinanceiro(e.target.value)
-                    setAnoExtrato(e.target.value)
-                    setPaginaExtrato(1)
-                  }}
-                  className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm font-black text-white outline-none backdrop-blur focus:ring-2 focus:ring-blue-400"
-                >
-                  <option value="TODOS" className="text-slate-900">Todos</option>
-                  {ANOS_FINANCEIRO_PERMITIDOS.map((ano) => (
-                    <option key={ano} value={String(ano)} className="text-slate-900">
-                      {ano}
-                    </option>
-                  ))}
-                </select>
-
-                <div className={`rounded-xl border px-4 py-3 text-sm font-black ${statusClasse}`}>
-                  {resumoDono.statusDono}
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-7 grid grid-cols-1 gap-4 xl:grid-cols-[1.35fr_1fr]">
-              <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-6 backdrop-blur">
-                <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">
-                      Caixa livre bancário atual
-                    </p>
-                    <p className={`mt-3 text-4xl font-black tracking-tight ${caixaSaudavel ? 'text-emerald-300' : 'text-red-300'}`}>
-                      {moeda(resumoPosicaoAtual.caixaLivreAtual)}
-                    </p>
-                    <p className="mt-2 max-w-xl text-sm font-semibold text-slate-300">
-                      Saldo bancário real menos a Reserva HC protegida. A reserva não cria uma nova entrada de dinheiro.
-                    </p>
-                  </div>
-
-                  <div className={`rounded-2xl border px-4 py-3 text-center ${retiradaLiberada ? 'border-emerald-400/30 bg-emerald-400/10' : 'border-red-400/30 bg-red-400/10'}`}>
-                    <p className="text-[11px] font-black uppercase tracking-[0.16em] text-slate-300">Retirada hoje</p>
-                    <p className={`mt-1 text-xl font-black ${retiradaLiberada ? 'text-emerald-300' : 'text-red-300'}`}>
-                      {retiradaLiberada ? 'LIBERADA' : 'BLOQUEADA'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="rounded-2xl border border-white/10 bg-black/10 p-4">
-                    <p className="text-xs font-bold text-slate-400">Saldo bancário real</p>
-                    <p className="mt-1 text-2xl font-black text-white">
-                      {resumoPosicaoAtual.possuiContas ? moeda(resumoPosicaoAtual.saldoBancarioReal) : 'Não informado'}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-black/10 p-4">
-                    <p className="text-xs font-bold text-slate-400">Reserva protegida</p>
-                    <p className="mt-1 text-2xl font-black text-blue-300">
-                      {moeda(resumoPosicaoAtual.reservaProtegida)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-3xl border border-white/10 bg-white/[0.07] p-6 backdrop-blur">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Cobertura financeira</p>
-                    <p className="mt-2 text-3xl font-black">{coberturaCaixa.toFixed(0)}%</p>
-                  </div>
-                  <div className="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-xs font-black text-slate-200">
-                    Meta 100%
-                  </div>
-                </div>
-
-                <div className="mt-5 h-3 overflow-hidden rounded-full bg-white/10">
-                  <div className={`h-full rounded-full ${barraCaixaClasse}`} style={{ width: `${coberturaCaixa}%` }} />
-                </div>
-
-                <div className="mt-5 space-y-3 text-sm">
-                  <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-                    <span className="font-semibold text-slate-400">Caixa mínimo recomendado</span>
-                    <span className="font-black">{moeda(resumoDono.caixaMinimoRecomendado)}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3">
-                    <span className="font-semibold text-slate-400">Empréstimos mensais</span>
-                    <span className="font-black">{moeda(resumoDono.emprestimosMensaisHC)}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-semibold text-slate-400">Terceiros protegidos</span>
-                    <span className="font-black">{moeda(resumoDono.terceirosProtegidos)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 divide-y divide-slate-100 md:grid-cols-2 md:divide-y-0 xl:grid-cols-4 xl:divide-x">
-            <div className="p-5">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-400">Profit HC</p>
-              <p className="mt-2 text-2xl font-black text-emerald-700">{moeda(resumoDono.profitHC)}</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500">Entrada operacional apurada</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-400">Resultado operacional</p>
-              <p className={`mt-2 text-2xl font-black ${resumoDono.resultadoOperacional >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                {moeda(resumoDono.resultadoOperacional)}
-              </p>
-              <p className="mt-1 text-xs font-semibold text-slate-500">Profit menos obrigações de resultado</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-400">Dívida dos empréstimos</p>
-              <p className="mt-2 text-2xl font-black text-violet-700">{moeda(resumoDono.saldoDevedorEmprestimosHC)}</p>
-              <p className="mt-1 text-xs font-semibold text-slate-500">{resumoDono.qtdEmprestimosHC} contratos ativos</p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-black uppercase tracking-wide text-slate-400">Processos sem custo</p>
-              <p className={`mt-2 text-2xl font-black ${resumoDono.qtdProcessosSemCompra > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                {resumoDono.qtdProcessosSemCompra}
-              </p>
-              <p className="mt-1 text-xs font-semibold text-slate-500">
-                {moeda(resumoDono.valorRecebidoSemCompra)} recebidos aguardando compra
-              </p>
-            </div>
-          </div>
-        </section>
-
-        <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.05fr_0.95fr]">
-          <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div>
-                <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Prioridades</p>
-                <h3 className="mt-1 text-xl font-black text-slate-950">O que precisa de atenção agora</h3>
-                <p className="mt-1 text-sm font-semibold text-slate-500">
-                  A ordem abaixo evita misturar dívida, caixa, terceiros e retirada.
-                </p>
-              </div>
-              <div className={`rounded-xl border px-3 py-2 text-xs font-black ${statusClasse}`}>
-                {resumoDono.maiorErroFinanceiro}
-              </div>
-            </div>
-
-            <div className="mt-6 space-y-3">
-              <div className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-black text-white">01</div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-black text-slate-900">Regularizar o caixa</p>
-                  <p className="text-xs font-semibold text-slate-500">Primeiro elimina o déficit real antes de novas retiradas.</p>
-                </div>
-                <p className={`text-right font-black ${resumoDono.caixaNegativoRealRegularizar > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                  {moeda(resumoDono.caixaNegativoRealRegularizar)}
-                </p>
-              </div>
-
-              <div className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-black text-white">02</div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-black text-slate-900">Proteger valores de terceiros</p>
-                  <p className="text-xs font-semibold text-slate-500">Esse dinheiro não compõe lucro nem retirada da HC.</p>
-                </div>
-                <p className="text-right font-black text-amber-700">{moeda(resumoDono.terceirosProtegidos)}</p>
-              </div>
-
-              <div className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-black text-white">03</div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-black text-slate-900">Cobrir compromissos mensais</p>
-                  <p className="text-xs font-semibold text-slate-500">Parcelas dos empréstimos entram antes da distribuição.</p>
-                </div>
-                <p className="text-right font-black text-violet-700">{moeda(resumoDono.emprestimosMensaisHC)}</p>
-              </div>
-
-              <div className="flex items-center gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-sm font-black text-white">04</div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-black text-slate-900">Completar custos pendentes</p>
-                  <p className="text-xs font-semibold text-slate-500">Processos recebidos sem compra deixam o resultado parcial.</p>
-                </div>
-                <p className={`text-right font-black ${resumoDono.qtdProcessosSemCompra > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                  {resumoDono.qtdProcessosSemCompra} processo(s)
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-5 rounded-2xl border border-blue-100 bg-blue-50 p-4">
-              <p className="text-xs font-black uppercase tracking-wide text-blue-600">Próxima ação recomendada</p>
-              <p className="mt-1 text-sm font-bold leading-6 text-blue-950">{resumoDono.acaoRecomendada}</p>
-            </div>
-          </section>
-
-          <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+        <section className="rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
-              <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Sócios</p>
-              <h3 className="mt-1 text-xl font-black text-slate-950">Distribuição 25% / 25%</h3>
+              <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-600">Painel do ano</p>
+              <h2 className="mt-1 text-2xl font-black text-slate-950">Como está o dinheiro da HC</h2>
               <p className="mt-1 text-sm font-semibold text-slate-500">
-                Mostra direito acumulado, retiradas registradas e saldo individual.
+                O que tenho hoje, o que vai entrar, o que vai sair e quanto sobra.
+              </p>
+            </div>
+            <label className="text-xs font-black uppercase tracking-wide text-slate-500">
+              Ano da tabela
+              <select
+                value={anoExtrato}
+                onChange={(e) => {
+                  setAnoFinanceiro(e.target.value)
+                  setAnoExtrato(e.target.value)
+                  setPaginaExtrato(1)
+                }}
+                className="mt-1 block rounded-xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-900"
+              >
+                {ANOS_FINANCEIRO_PERMITIDOS.map((ano) => (
+                  <option key={ano} value={String(ano)}>{ano}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+              <p className="text-xs font-black uppercase tracking-wide text-slate-500">1. Tenho hoje</p>
+              <p className="mt-2 text-3xl font-black text-slate-950">{temSaldoBanco ? moeda(tenhoHoje) : 'Não informado'}</p>
+              <p className="mt-2 text-sm font-semibold text-slate-500">
+                {temSaldoBanco
+                  ? `Soma dos saldos dos bancos${dataSaldoBanco ? ' (informado em ' + dataSaldoBanco.split('-').reverse().join('/') + ')' : ''}`
+                  : 'Informe o saldo dos bancos em Caixa & Fundo'}
               </p>
             </div>
 
-            <div className="mt-6 grid grid-cols-1 gap-4">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-lg font-black text-slate-950">Marcos</p>
-                    <p className="text-xs font-semibold text-slate-500">25% do lucro distribuível</p>
-                  </div>
-                  <Badge
-                    texto={resumoDono.saldoMarcos >= 0 ? 'DENTRO DA REGRA' : 'ADIANTADO'}
-                    classe={resumoDono.saldoMarcos >= 0 ? 'bg-green-100 text-green-700 border-green-300' : 'bg-red-100 text-red-700 border-red-300'}
-                  />
-                </div>
-                <div className="mt-5 grid grid-cols-3 gap-3">
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Direito</p>
-                    <p className="mt-1 font-black text-slate-900">{moeda(resumoDono.direitoMarcos)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Retirado</p>
-                    <p className="mt-1 font-black text-red-700">{moeda(resumoDono.retiradasMarcos)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Saldo</p>
-                    <p className={`mt-1 font-black ${resumoDono.saldoMarcos >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                      {moeda(resumoDono.saldoMarcos)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-lg font-black text-slate-950">Hérica</p>
-                    <p className="text-xs font-semibold text-slate-500">25% do lucro distribuível</p>
-                  </div>
-                  <Badge
-                    texto={resumoDono.saldoHerica >= 0 ? 'DENTRO DA REGRA' : 'ADIANTADO'}
-                    classe={resumoDono.saldoHerica >= 0 ? 'bg-green-100 text-green-700 border-green-300' : 'bg-red-100 text-red-700 border-red-300'}
-                  />
-                </div>
-                <div className="mt-5 grid grid-cols-3 gap-3">
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Direito</p>
-                    <p className="mt-1 font-black text-slate-900">{moeda(resumoDono.direitoHerica)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Retirado</p>
-                    <p className="mt-1 font-black text-red-700">{moeda(resumoDono.retiradasHerica)}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-black uppercase text-slate-400">Saldo</p>
-                    <p className={`mt-1 font-black ${resumoDono.saldoHerica >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-                      {moeda(resumoDono.saldoHerica)}
-                    </p>
-                  </div>
-                </div>
-              </div>
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
+              <p className="text-xs font-black uppercase tracking-wide text-emerald-700">2. Vai entrar</p>
+              <p className="mt-2 text-3xl font-black text-emerald-700">{moeda(totalAReceber)}</p>
+              <p className="mt-2 text-sm font-semibold text-emerald-800">
+                {aReceber.length} fatura(s) de clientes a receber
+                {atrasados.length > 0 && (
+                  <span className="mt-1 block font-black text-red-700">
+                    {atrasados.length} atrasada(s): {moeda(totalAtrasado)}
+                  </span>
+                )}
+              </p>
             </div>
 
-            <div className="mt-5 rounded-2xl border border-slate-200 p-4">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-bold text-slate-500">Total retirado pelos sócios</span>
-                <span className="text-lg font-black text-slate-950">{moeda(resumoDono.retiradasTotal)}</span>
-              </div>
+            <div className="rounded-2xl border border-red-200 bg-red-50 p-5">
+              <p className="text-xs font-black uppercase tracking-wide text-red-700">3. Vai sair</p>
+              <p className="mt-2 text-3xl font-black text-red-700">{moeda(totalAPagar)}</p>
+              <p className="mt-2 text-sm font-semibold text-red-800">
+                DHL/FedEx em aberto {moeda(resumoPosicaoAtual.compromissoTransportadoras)}
+                <span className="block">Terceiros a pagar {moeda(resumoPosicaoAtual.compromissoTerceiros)}</span>
+              </p>
             </div>
-          </section>
+
+            <div className={`rounded-2xl border p-5 ${sobraPrevista >= 0 ? 'border-blue-200 bg-blue-50' : 'border-red-300 bg-red-100'}`}>
+              <p className="text-xs font-black uppercase tracking-wide text-blue-700">4. Sobra prevista</p>
+              <p className={`mt-2 text-3xl font-black ${sobraPrevista >= 0 ? 'text-blue-800' : 'text-red-700'}`}>{moeda(sobraPrevista)}</p>
+              <p className="mt-2 text-sm font-semibold text-blue-900">
+                Tenho + vai entrar − vai sair
+                {!temSaldoBanco && <span className="block font-black text-amber-700">Sem o saldo dos bancos, considera R$ 0,00 em caixa</span>}
+              </p>
+            </div>
+          </div>
         </section>
 
+        <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Movimentação de {anoPainel}</p>
+              <h3 className="mt-1 text-xl font-black text-slate-950">O que entrou e o que saiu, mês a mês</h3>
+              <p className="mt-1 text-sm font-semibold text-slate-500">
+                Processos pelo mês em que o cliente pagou. Clique num mês para ver o detalhe em Resultado Mensal.
+              </p>
+            </div>
+            {totalPainel.semCusto > 0 && (
+              <span className="rounded-full border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-black text-amber-800">
+                ⚠ {totalPainel.semCusto} processo(s) sem custo lançado no ano
+              </span>
+            )}
+          </div>
+
+          <div className="mt-5 overflow-x-auto rounded-2xl border border-slate-200">
+            <table className="w-full min-w-[980px] border-collapse text-sm">
+              <thead className="bg-slate-900 text-white">
+                <tr>
+                  <th className="px-4 py-3 text-left">Mês</th>
+                  <th className="px-4 py-3 text-right">Entrou (clientes)</th>
+                  <th className="px-4 py-3 text-right">Repasse transportadoras / DTA / terceiros</th>
+                  <th className="px-4 py-3 text-right">Despesas + empréstimos</th>
+                  <th className="px-4 py-3 text-right">Retiradas sócios</th>
+                  <th className="px-4 py-3 text-right">Outros (fundo / ajustes / aportes)</th>
+                  <th className="px-4 py-3 text-right">Sobrou no mês</th>
+                  <th className="px-4 py-3 text-right">Acumulado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mesesPainel.map((m, i) => (
+                  <tr
+                    key={m.mesRef}
+                    onClick={() => irParaMes(m.mesRef)}
+                    className={`cursor-pointer border-t border-slate-100 hover:bg-blue-50 ${m.futuro ? 'text-slate-300' : ''} ${m.mesRef === mesAtualPainel ? 'bg-blue-50/60' : ''}`}
+                  >
+                    <td className="px-4 py-3 font-black">
+                      {nomesMesesPainel[i]}
+                      {Number(m.semCusto || 0) > 0 && (
+                        <span className="ml-2 text-xs font-black text-amber-700" title="Processos recebidos sem custo lançado">⚠ {m.semCusto} sem custo</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right font-bold text-emerald-700">{celula(m.entrou)}</td>
+                    <td className="px-4 py-3 text-right text-red-700">{celula(m.repasse, true)}</td>
+                    <td className="px-4 py-3 text-right text-red-700">{celula(m.despesas, true)}</td>
+                    <td className="px-4 py-3 text-right text-red-700">{celula(m.retiradas, true)}</td>
+                    <td className={`px-4 py-3 text-right ${corValor(m.outros)}`}>{celula(m.outros)}</td>
+                    <td className={`px-4 py-3 text-right font-black ${m.futuro ? '' : corValor(m.sobrou)}`}>{m.futuro ? '—' : moeda(m.sobrou)}</td>
+                    <td className={`px-4 py-3 text-right font-bold ${m.futuro ? '' : corValor(m.acumulado)}`}>{m.futuro ? '—' : moeda(m.acumulado)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-300 bg-slate-100 font-black">
+                  <td className="px-4 py-3">Total {anoPainel}</td>
+                  <td className="px-4 py-3 text-right text-emerald-700">{moeda(totalPainel.entrou)}</td>
+                  <td className="px-4 py-3 text-right text-red-700">{moeda(-totalPainel.repasse)}</td>
+                  <td className="px-4 py-3 text-right text-red-700">{moeda(-totalPainel.despesas)}</td>
+                  <td className="px-4 py-3 text-right text-red-700">{moeda(-totalPainel.retiradas)}</td>
+                  <td className={`px-4 py-3 text-right ${corValor(totalPainel.outros)}`}>{moeda(totalPainel.outros)}</td>
+                  <td className={`px-4 py-3 text-right ${corValor(totalPainel.sobrou)}`}>{moeda(totalPainel.sobrou)}</td>
+                  <td className="px-4 py-3" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="mt-3 text-xs font-semibold text-slate-500">
+            Sobrou = entrou − repasse − despesas e empréstimos − retiradas ± outros. Reservas do fundo não entram (são só destinação do dinheiro).
+          </p>
+        </section>
+
+        <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+          <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Atenção</p>
+          <h3 className="mt-1 text-xl font-black text-slate-950">O que precisa de ação</h3>
+          {alertasPainel.length === 0 ? (
+            <p className="mt-4 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-black text-emerald-800">
+              Nada pendente. Tudo em dia.
+            </p>
+          ) : (
+            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
+              {alertasPainel.map((alerta) => (
+                <div
+                  key={alerta.titulo}
+                  role="button"
+                  tabIndex={0}
+                  onClick={alerta.acao}
+                  onKeyDown={(e) => { if (e.key === 'Enter') alerta.acao() }}
+                  className={`flex cursor-pointer items-center justify-between gap-4 rounded-2xl border p-4 hover:shadow-md ${corAlerta[alerta.cor]}`}
+                >
+                  <div className="min-w-0">
+                    <p className="font-black">{alerta.titulo}</p>
+                    <p className="mt-1 text-xs font-semibold opacity-80">{alerta.detalhe}</p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    {alerta.valor && <p className="font-black">{alerta.valor}</p>}
+                    <p className="text-xs font-black underline">Ver ›</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <details className="rounded-[24px] border border-slate-200 bg-white shadow-sm">
+          <summary className="cursor-pointer select-none p-5 text-sm font-black text-slate-700">
+            Ver todos os lançamentos do ano (extrato detalhado)
+          </summary>
         <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
             <div>
@@ -7890,6 +7887,92 @@ export default function FinanceiroPage() {
             onProxima={() => setPaginaExtrato((p) => Math.min(totalPaginasExtrato, p + 1))}
           />
         </section>
+        </details>
+      </section>
+    )
+  }
+
+  // HC_PAINEL_DO_ANO_V1: distribuição dos sócios (antes ficava na Visão Executiva).
+  function renderSociosResumo() {
+    const resumoDono = resumoExtratoGeralAno
+    return (
+      <section className="mb-6">
+          <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
+            <div>
+              <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Sócios</p>
+              <h3 className="mt-1 text-xl font-black text-slate-950">Distribuição 25% / 25%</h3>
+              <p className="mt-1 text-sm font-semibold text-slate-500">
+                Mostra direito acumulado, retiradas registradas e saldo individual.
+              </p>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 gap-4">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-lg font-black text-slate-950">Marcos</p>
+                    <p className="text-xs font-semibold text-slate-500">25% do lucro distribuível</p>
+                  </div>
+                  <Badge
+                    texto={resumoDono.saldoMarcos >= 0 ? 'DENTRO DA REGRA' : 'ADIANTADO'}
+                    classe={resumoDono.saldoMarcos >= 0 ? 'bg-green-100 text-green-700 border-green-300' : 'bg-red-100 text-red-700 border-red-300'}
+                  />
+                </div>
+                <div className="mt-5 grid grid-cols-3 gap-3">
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Direito</p>
+                    <p className="mt-1 font-black text-slate-900">{moeda(resumoDono.direitoMarcos)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Retirado</p>
+                    <p className="mt-1 font-black text-red-700">{moeda(resumoDono.retiradasMarcos)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Saldo</p>
+                    <p className={`mt-1 font-black ${resumoDono.saldoMarcos >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {moeda(resumoDono.saldoMarcos)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-lg font-black text-slate-950">Hérica</p>
+                    <p className="text-xs font-semibold text-slate-500">25% do lucro distribuível</p>
+                  </div>
+                  <Badge
+                    texto={resumoDono.saldoHerica >= 0 ? 'DENTRO DA REGRA' : 'ADIANTADO'}
+                    classe={resumoDono.saldoHerica >= 0 ? 'bg-green-100 text-green-700 border-green-300' : 'bg-red-100 text-red-700 border-red-300'}
+                  />
+                </div>
+                <div className="mt-5 grid grid-cols-3 gap-3">
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Direito</p>
+                    <p className="mt-1 font-black text-slate-900">{moeda(resumoDono.direitoHerica)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Retirado</p>
+                    <p className="mt-1 font-black text-red-700">{moeda(resumoDono.retiradasHerica)}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-black uppercase text-slate-400">Saldo</p>
+                    <p className={`mt-1 font-black ${resumoDono.saldoHerica >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                      {moeda(resumoDono.saldoHerica)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-5 rounded-2xl border border-slate-200 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-bold text-slate-500">Total retirado pelos sócios</span>
+                <span className="text-lg font-black text-slate-950">{moeda(resumoDono.retiradasTotal)}</span>
+              </div>
+            </div>
+          </section>
       </section>
     )
   }
@@ -8479,6 +8562,7 @@ export default function FinanceiroPage() {
 
       {abaPrincipal === 'SOCIOS' && (
         <>
+          {renderSociosResumo()}
           {renderFormularioMovimento('Nova movimentação de sócio', 'Controle retiradas, reembolsos e aportes de Marcos e Hérica. As retiradas abatem a parte de cada sócio no lucro.')}
           {renderTabelaMovimentos()}
         </>
