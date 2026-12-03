@@ -9204,39 +9204,75 @@ export default function FinanceiroPage() {
 
       {abaPrincipal === 'EXTRATO' && renderExtratoGeral()}
 
-      {abaPrincipal === 'RESULTADO' && (
+      {abaPrincipal === 'RESULTADO' && (() => {
+        // HC_RESULTADO_MENSAL_SIMPLES_V1: uma conta só, de cima para baixo. Mesmos números de calcularResultadoDoMes.
+        const rg: any = resultadoGeral
+        const repasseMes = Number(rg.valorRecebido || 0) - Number(rg.valorRecebidoSemCusto || 0) - Number(rg.profitRecebido || 0)
+        const despesasEmpCaixa = Number(rg.saidasCaixaMes || 0) - Number(rg.retiradasMes || 0) - Number(rg.saidasFundoMes || 0) - Number(rg.ajustesNegativosMes || 0)
+        const ajusteSoResultado = Number(rg.saidasResultado || 0) - despesasEmpCaixa
+        const mudarMes = (delta: number) => {
+          const [a, m] = String(mesResultado || mesAtualFinanceiro()).split('-').map(Number)
+          const d = new Date(a, m - 1 + delta, 1)
+          const novoMes = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+          if (!mesFinanceiroPermitido(novoMes)) return
+          setAnoFinanceiro(novoMes.slice(0, 4))
+          setMesResultado(novoMes)
+        }
+        const estiloSeta = { background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0', padding: '10px 16px' }
+        const Linha = ({ sinal, label, valor, detalhe, forte, cor }: any) => (
+          <div className={`flex items-center justify-between gap-4 px-5 py-3 ${forte ? 'bg-slate-50 border-y border-slate-200' : ''}`}>
+            <div className="min-w-0">
+              <p className={forte ? 'text-base font-black text-slate-950' : 'font-bold text-slate-700'}>
+                <span className="mr-2 inline-block w-4 text-center font-black text-slate-400">{sinal}</span>
+                {label}
+              </p>
+              {detalhe && <p className="ml-6 text-xs font-semibold text-slate-500">{detalhe}</p>}
+            </div>
+            <p className={`shrink-0 font-black ${forte ? 'text-lg' : ''} ${cor || (Number(valor) < 0 ? 'text-red-700' : 'text-slate-900')}`}>
+              {moeda(valor)}
+            </p>
+          </div>
+        )
+
+        return (
         <section className="space-y-5">
           <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
             <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
               <div>
-                <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-600">Resultado por recebimento</p>
-                <h2 className="mt-1 text-2xl font-black text-gray-950">Resultado Mensal</h2>
+                <p className="text-xs font-black uppercase tracking-[0.22em] text-blue-600">Resultado do mês</p>
+                <h2 className="mt-1 text-2xl font-black text-gray-950">{formatarMesVisual(mesResultado)}</h2>
                 <p className="mt-1 text-sm font-semibold text-gray-500">
-                  Cada processo pertence ao mês em que o cliente pagou. Processo recebido sem valor de compra permanece no mês, mas fica fora do Profit até o custo ser lançado.
+                  Cada processo entra no mês em que o cliente pagou.
                 </p>
               </div>
 
-              <div className="flex flex-col gap-3 md:flex-row md:items-end">
-                <div>
-                  <label className="text-sm font-semibold text-gray-600">Mês do resultado</label>
-                  <input
-                    type="month"
-                    min={MES_MINIMO_FINANCEIRO}
-                    max={MES_MAXIMO_FINANCEIRO}
-                    value={mesResultado}
-                    onChange={(e) => {
-                      if (!mesFinanceiroPermitido(e.target.value)) {
-                        alert(`O financeiro está limitado a ${textoAnosFinanceiroPermitidos()}.`)
-                        return
-                      }
+              <div className="flex items-end gap-2">
+                <button type="button" onClick={() => mudarMes(-1)} className="rounded-xl font-black" style={estiloSeta} title="Mês anterior">◀</button>
+                <input
+                  type="month"
+                  min={MES_MINIMO_FINANCEIRO}
+                  max={MES_MAXIMO_FINANCEIRO}
+                  value={mesResultado}
+                  onChange={(e) => {
+                    if (!mesFinanceiroPermitido(e.target.value)) {
+                      alert(`O financeiro está limitado a ${textoAnosFinanceiroPermitidos()}.`)
+                      return
+                    }
+                    setAnoFinanceiro(e.target.value.slice(0, 4))
+                    setMesResultado(e.target.value)
+                  }}
+                  className="rounded-xl border border-gray-200 px-4 py-3 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button type="button" onClick={() => mudarMes(1)} className="rounded-xl font-black" style={estiloSeta} title="Próximo mês">▶</button>
+              </div>
+            </div>
 
-                      setAnoFinanceiro(e.target.value.slice(0, 4))
-                      setMesResultado(e.target.value)
-                    }}
-                    className="mt-1 w-full rounded-xl border border-gray-200 px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-
+            <details className="mt-4 rounded-xl border border-slate-200 bg-slate-50">
+              <summary className="cursor-pointer select-none px-4 py-3 text-sm font-black text-slate-700">
+                Relatórios e fechamento (PDF, retroativos, trimestral da contabilidade)
+              </summary>
+              <div className="space-y-4 p-4">
+                <div className="flex flex-wrap gap-3">
                 <button
                   type="button"
                   onClick={gerarFechamentoMensal}
@@ -9279,9 +9315,7 @@ export default function FinanceiroPage() {
                 >
                   Relatório completo PDF
                 </button>
-              </div>
-            </div>
-
+                </div>
             {/* HC_RELATORIO_TRIMESTRAL_V1 */}
             <div className="mt-4 flex flex-wrap items-end gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4">
               <div className="mr-auto">
@@ -9315,6 +9349,8 @@ export default function FinanceiroPage() {
                 {gerandoRelTri ? 'Gerando...' : 'Baixar Excel do trimestre'}
               </button>
             </div>
+              </div>
+            </details>
           </section>
 
           {resultadoGeral.semCusto > 0 && (
@@ -9341,67 +9377,64 @@ export default function FinanceiroPage() {
             </section>
           )}
 
-          <section className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-6">
-            <FiltroResumoCard titulo="Processos recebidos" valor={String(resultadoGeral.processos)} detalhe={`${resultadoGeral.comCusto} com custo`} classe="bg-white text-blue-700 border-blue-100" />
-            <FiltroResumoCard titulo="Aguardando custo" valor={String(resultadoGeral.semCusto)} detalhe={moeda(resultadoGeral.valorRecebidoSemCusto) + ' recebidos'} classe={resultadoGeral.semCusto > 0 ? 'bg-white text-orange-700 border-orange-200' : 'bg-white text-green-700 border-green-100'} />
-            <FiltroResumoCard titulo="Valor recebido" valor={moeda(resultadoGeral.valorRecebido)} detalhe="Receita recebida dos clientes" classe="bg-white text-blue-700 border-blue-100" />
-            <FiltroResumoCard titulo="Profit apurado" valor={moeda(resultadoGeral.profitRecebido)} detalhe="Somente processos com custo" classe="bg-white text-green-700 border-green-100" />
-            <FiltroResumoCard titulo="Despesas + empréstimos" valor={moeda(resultadoGeral.saidasResultado)} detalhe="Saídas do resultado operacional" classe="bg-white text-red-700 border-red-100" />
-            <FiltroResumoCard titulo="Resultado operacional" valor={moeda(resultadoGeral.resultadoOperacional)} detalhe="Profit - despesas - empréstimos" classe={resultadoGeral.resultadoOperacional >= 0 ? 'bg-white text-green-700 border-green-100' : 'bg-white text-red-700 border-red-100'} />
-          </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-slate-950 p-5 text-white shadow-sm">
-            <div className="mb-4 flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-300">Movimentação real do mês</p>
-                <h3 className="mt-1 text-xl font-black">Todas as entradas e saídas de caixa</h3>
-                <p className="mt-1 text-sm font-semibold text-slate-400">
-                  Aqui entram retiradas dos sócios, despesas, empréstimos, saídas de fundo e ajustes de caixa.
+          <section className="grid grid-cols-1 gap-5 xl:grid-cols-[1.25fr_0.75fr]">
+            <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+              <div className="p-5 pb-3">
+                <h3 className="text-lg font-black text-gray-950">A conta do mês</h3>
+                <p className="mt-1 text-sm font-semibold text-gray-500">
+                  {rg.processos} processo(s) recebido(s){rg.semCusto > 0 ? ` · ${rg.semCusto} ainda sem custo` : ''}
                 </p>
               </div>
-              <div className={`rounded-2xl border px-4 py-3 text-right ${resultadoGeral.saldoCaixaRealMes >= 0 ? 'border-emerald-400/30 bg-emerald-400/10' : 'border-red-400/30 bg-red-400/10'}`}>
-                <p className="text-xs font-black uppercase tracking-wide text-slate-400">Saldo líquido da competência</p>
-                <p className={`mt-1 text-2xl font-black ${resultadoGeral.saldoCaixaRealMes >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>
-                  {moeda(resultadoGeral.saldoCaixaRealMes)}
-                </p>
+              <div className="pb-2">
+                <Linha sinal="" label="Recebido dos clientes" valor={rg.valorRecebido} cor="text-emerald-700" detalhe="Valor das faturas pagas no mês" />
+                {Number(rg.valorRecebidoSemCusto || 0) > 0 && (
+                  <Linha sinal="−" label="Aguardando custo (fica fora por enquanto)" valor={-Number(rg.valorRecebidoSemCusto || 0)} cor="text-amber-700" detalhe="Entra no Profit quando o custo for lançado" />
+                )}
+                <Linha sinal="−" label="Repasse transportadoras / DTA / terceiros" valor={-repasseMes} />
+                <Linha sinal="=" label="Profit HC" valor={rg.profitRecebido} forte cor="text-emerald-700" />
+                <Linha sinal="−" label="Despesas" valor={-Number(rg.despesasPagas || 0)} />
+                <Linha sinal="−" label="Empréstimos" valor={-Number(rg.emprestimosPagos || 0)} />
+                <Linha sinal="=" label="Resultado operacional" valor={rg.resultadoOperacional} forte />
+                {Math.abs(ajusteSoResultado) >= 0.01 && (
+                  <Linha sinal="±" label="Lançamentos que só afetam o resultado (não o caixa)" valor={ajusteSoResultado} />
+                )}
+                <Linha sinal="−" label="Retirada Marcos" valor={-Number(rg.retiradasMarcos || 0)} />
+                <Linha sinal="−" label="Retirada Hérica" valor={-Number(rg.retiradasHerica || 0)} />
+                {Number(rg.saidasFundoMes || 0) + Number(rg.ajustesNegativosMes || 0) > 0 && (
+                  <Linha sinal="−" label="Saídas de fundo e ajustes" valor={-(Number(rg.saidasFundoMes || 0) + Number(rg.ajustesNegativosMes || 0))} />
+                )}
+                {Number(rg.entradasCaixaMes || 0) > 0 && (
+                  <Linha sinal="+" label="Entradas extras (aportes, ajustes, fundo)" valor={rg.entradasCaixaMes} cor="text-emerald-700" />
+                )}
+                <Linha sinal="=" label="Sobrou no mês" valor={rg.saldoCaixaRealMes} forte cor={Number(rg.saldoCaixaRealMes || 0) >= 0 ? 'text-emerald-700' : 'text-red-700'} />
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs font-black uppercase text-slate-400">Retiradas dos sócios</p>
-                <p className="mt-2 text-xl font-black text-red-300">{moeda(resultadoGeral.retiradasTotal)}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-400">Marcos {moeda(resultadoGeral.retiradasMarcos)} · Hérica {moeda(resultadoGeral.retiradasHerica)}</p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs font-black uppercase text-slate-400">Saídas de fundo / caixa</p>
-                <p className="mt-2 text-xl font-black text-red-300">{moeda(resultadoGeral.saidasFundoMes)}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-400">Movimentações pagas com impacto no caixa</p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs font-black uppercase text-slate-400">Ajustes negativos</p>
-                <p className="mt-2 text-xl font-black text-red-300">{moeda(resultadoGeral.ajustesNegativosMes)}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-400">Correções e abatimentos de caixa</p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs font-black uppercase text-slate-400">Entradas extras</p>
-                <p className="mt-2 text-xl font-black text-emerald-300">{moeda(resultadoGeral.entradasCaixaMes)}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-400">Aportes + entradas extraordinárias + ajustes positivos</p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-4">
-                <p className="text-xs font-black uppercase text-slate-400">Saídas totais de caixa</p>
-                <p className="mt-2 text-xl font-black text-red-300">{moeda(resultadoGeral.saidasCaixaMes)}</p>
-                <p className="mt-1 text-xs font-semibold text-slate-400">Inclui todas as saídas pagas do mês</p>
+            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+              <h3 className="text-lg font-black text-gray-950">Distribuição do lucro</h3>
+              <p className="mt-1 text-sm font-semibold text-gray-500">
+                A regra 50% / 25% / 25% usa o resultado operacional positivo; retiradas são abatidas do saldo individual.
+              </p>
+
+              <div className="mt-4 space-y-3 text-sm">
+                <LinhaResultado label="50% fundo previsto" valor={resultadoGeral.fundoPrevistoMes} />
+                <LinhaResultado label="25% Marcos" valor={resultadoGeral.parteMarcos} />
+                <LinhaResultado label="Já retirado Marcos" valor={resultadoGeral.retiradasMarcos} negativo />
+                <LinhaResultado label="Saldo Marcos" valor={resultadoGeral.saldoMarcos} destaque />
+                <LinhaResultado label="25% Hérica" valor={resultadoGeral.parteHerica} />
+                <LinhaResultado label="Já retirado Hérica" valor={resultadoGeral.retiradasHerica} negativo />
+                <LinhaResultado label="Saldo Hérica" valor={resultadoGeral.saldoHerica} destaque />
+                <LinhaResultado label="Fundo ainda pendente" valor={resultadoGeral.saldoFundoMes} destaque />
               </div>
             </div>
           </section>
 
-          <GraficoEvolucaoMensal
-            dados={evolucaoResultadoAnual}
-            moeda={moeda}
-            ano={String(mesResultado || '').slice(0, 4)}
-          />
-
+          <details className="rounded-2xl border border-gray-200 bg-white shadow-sm">
+            <summary className="cursor-pointer select-none p-5 text-sm font-black text-slate-700">
+              Ver os {rg.processos} processo(s) que formam o resultado
+            </summary>
+            <div className="px-2 pb-2">
           <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
             <div className="mb-4 flex flex-col gap-2 lg:flex-row lg:items-end lg:justify-between">
               <div>
@@ -9478,59 +9511,24 @@ export default function FinanceiroPage() {
               </div>
             )}
           </section>
-
-          <section className="grid grid-cols-1 gap-5 xl:grid-cols-3">
-            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-              <h3 className="text-lg font-black text-gray-950">Resultado operacional</h3>
-              <p className="mt-1 text-sm font-semibold text-gray-500">
-                Mede o desempenho da operação antes de retiradas e movimentações de caixa dos sócios.
-              </p>
-
-              <div className="mt-4 space-y-3 text-sm">
-                <LinhaResultado label="Profit HC apurado" valor={resultadoGeral.profitRecebido} positivo />
-                <LinhaResultado label="Despesas pagas" valor={resultadoGeral.despesasPagas} negativo />
-                <LinhaResultado label="Empréstimos pagos" valor={resultadoGeral.emprestimosPagos} negativo />
-                <LinhaResultado label="Resultado operacional" valor={resultadoGeral.resultadoOperacional} destaque />
-              </div>
             </div>
+          </details>
 
-            <div className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm">
-              <h3 className="text-lg font-black text-gray-950">Caixa do mês</h3>
-              <p className="mt-1 text-sm font-semibold text-gray-500">
-                Mostra o que realmente sobrou depois de todas as movimentações pagas.
-              </p>
-
-              <div className="mt-4 space-y-3 text-sm">
-                <LinhaResultado label="Resultado operacional" valor={resultadoGeral.resultadoOperacional} positivo={resultadoGeral.resultadoOperacional >= 0} />
-                <LinhaResultado label="Retirada Marcos" valor={resultadoGeral.retiradasMarcos} negativo />
-                <LinhaResultado label="Retirada Hérica" valor={resultadoGeral.retiradasHerica} negativo />
-                <LinhaResultado label="Saídas fundo / caixa" valor={resultadoGeral.saidasFundoMes} negativo />
-                <LinhaResultado label="Ajustes negativos" valor={resultadoGeral.ajustesNegativosMes} negativo />
-                <LinhaResultado label="Entradas extras" valor={resultadoGeral.entradasCaixaMes} positivo />
-                <LinhaResultado label="Saldo líquido da competência" valor={resultadoGeral.saldoCaixaRealMes} destaque />
-              </div>
+          <details className="rounded-2xl border border-gray-200 bg-white shadow-sm">
+            <summary className="cursor-pointer select-none p-5 text-sm font-black text-slate-700">
+              Ver gráfico do ano
+            </summary>
+            <div className="px-2 pb-2">
+          <GraficoEvolucaoMensal
+            dados={evolucaoResultadoAnual}
+            moeda={moeda}
+            ano={String(mesResultado || '').slice(0, 4)}
+          />
             </div>
-
-            <div className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-              <h3 className="text-lg font-black text-gray-950">Distribuição do lucro</h3>
-              <p className="mt-1 text-sm font-semibold text-gray-500">
-                A regra 50% / 25% / 25% usa o resultado operacional positivo; retiradas são abatidas do saldo individual.
-              </p>
-
-              <div className="mt-4 space-y-3 text-sm">
-                <LinhaResultado label="50% fundo previsto" valor={resultadoGeral.fundoPrevistoMes} />
-                <LinhaResultado label="25% Marcos" valor={resultadoGeral.parteMarcos} />
-                <LinhaResultado label="Já retirado Marcos" valor={resultadoGeral.retiradasMarcos} negativo />
-                <LinhaResultado label="Saldo Marcos" valor={resultadoGeral.saldoMarcos} destaque />
-                <LinhaResultado label="25% Hérica" valor={resultadoGeral.parteHerica} />
-                <LinhaResultado label="Já retirado Hérica" valor={resultadoGeral.retiradasHerica} negativo />
-                <LinhaResultado label="Saldo Hérica" valor={resultadoGeral.saldoHerica} destaque />
-                <LinhaResultado label="Fundo ainda pendente" valor={resultadoGeral.saldoFundoMes} destaque />
-              </div>
-            </div>
-          </section>
+          </details>
         </section>
-      )}
+        )
+      })()}
 
     </main>
   )
