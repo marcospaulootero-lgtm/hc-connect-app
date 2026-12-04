@@ -504,7 +504,11 @@ export default function FaturasTransportadorasPage() {
 
     if (error) {
       console.error('Não foi possível carregar o cadastro de transportadoras:', error)
-      setErroCadastroTransportadora('Não foi possível carregar a lista do Supabase. Verifique o SQL de instalação.')
+      // HC_ERRO_TRANSPORTADORAS_DETALHE_V1: mostra o motivo real; DHL/FedEx/UPS padrão continuam disponíveis.
+      setErroCadastroTransportadora(
+        'Lista extra de transportadoras indisponível (' + (error.message || 'erro no Supabase') +
+        '). DHL, FedEx e as padrão continuam funcionando; rode o SQL hc_transportadoras_cadastro para liberar o cadastro de novas.'
+      )
       return
     }
 
