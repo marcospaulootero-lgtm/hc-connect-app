@@ -1617,6 +1617,42 @@ export default function FaturasTransportadorasPage() {
       return
     }
 
+    // HC_ENCERRAR_CONTESTACAO_EDICAO_V1: ao editar uma fatura contestada e escolher outra situação, a contestação é
+    // encerrada como FRETE DEVIDO (recusada): limpa status_contestacao, zera o valor contestado
+    // e devolve os AWBs contestados ao fluxo normal. Fica registrado nas observações.
+    let encerrarContestacao = false
+    let historicoEncerramento = ''
+    let awbsContestados: ItemFaturaConciliacao[] = []
+    const faturaEditada = editandoId ? faturas.find((item) => item.id === editandoId) : null
+    if (faturaEditada && form.situacao !== 'CONTESTADA') {
+      awbsContestados = (itensPorFatura.get(faturaEditada.id) || []).filter(awbEmContestacao)
+      const faturaContestada =
+        String(faturaEditada.status_contestacao || '').toUpperCase().includes('CONTEST') ||
+        String(faturaEditada.situacao || '').toUpperCase().includes('CONTEST') ||
+        awbsContestados.length > 0
+      if (faturaContestada) {
+        const ok = confirm([
+          'ENCERRAR CONTESTAÇÃO — FRETE DEVIDO',
+          '',
+          `Fatura: ${faturaEditada.numero_fatura || '-'} (${faturaEditada.transportadora || '-'})`,
+          `Valor contestado: ${moeda(faturaEditada.valor_contestado, faturaEditada.moeda || 'BRL')} → R$ 0,00`,
+          awbsContestados.length > 0
+            ? `AWBs que saem da contestação: ${awbsContestados.map((i) => i.awb || '-').join(', ')}`
+            : '',
+          `Nova situação: ${form.data_pagamento ? 'PAGA' : form.situacao || 'EM ABERTO'}`,
+          '',
+          'O total da fatura não muda (a transportadora não abateu nada).',
+          'O encerramento fica registrado nas observações. Confirmar?',
+        ].filter((linha) => linha !== null).join('\n'))
+        if (!ok) return
+        encerrarContestacao = true
+        const { data: { user } } = await supabase.auth.getUser()
+        historicoEncerramento = 'Contestação encerrada: FRETE DEVIDO (recusada) em ' +
+          new Date().toLocaleString('pt-BR') + ' por ' + (user?.email || 'admin') +
+          '. Valor contestado ' + moeda(faturaEditada.valor_contestado, faturaEditada.moeda || 'BRL') + ' → R$ 0,00'
+      }
+    }
+
     setSalvando(true)
 
     const payload = {
@@ -1636,6 +1672,30 @@ export default function FaturasTransportadorasPage() {
       moeda: form.moeda || 'BRL',
       observacoes: form.observacoes || null,
       atualizado_em: new Date().toISOString(),
+    }
+
+    if (encerrarContestacao) {
+      Object.assign(payload, {
+        status_contestacao: null,
+        valor_contestado: 0,
+        observacoes: [String(form.observacoes || '').trim(), historicoEncerramento].filter(Boolean).join('\n'),
+      })
+
+      for (const awb of awbsContestados) {
+        const { error: erroAwb } = await supabase
+          .from('faturas_transportadoras_itens')
+          .update({
+            status_lancamento: awb.financeiro_embarque_id ? 'LANCADO' : 'AGUARDANDO_PROCESSO',
+            observacao: [String(awb.observacao || '').trim(), historicoEncerramento].filter(Boolean).join(' | ').slice(0, 1000),
+            atualizado_em: new Date().toISOString(),
+          })
+          .eq('id', awb.id)
+        if (erroAwb) {
+          setSalvando(false)
+          alert('Não foi possível tirar o AWB ' + (awb.awb || '-') + ' da contestação: ' + erroAwb.message)
+          return
+        }
+      }
     }
 
     if (editandoId) {
@@ -1682,7 +1742,8 @@ export default function FaturasTransportadorasPage() {
       vencimento: item.vencimento ? String(item.vencimento).slice(0, 10) : '',
       data_pagamento: item.data_pagamento ? String(item.data_pagamento).slice(0, 10) : '',
       utilizado_para: item.utilizado_para || '',
-      situacao: item.situacao || 'EM ABERTO',
+      // HC_ENCERRAR_CONTESTACAO_EDICAO_V1: fatura contestada abre como "Contestada"; trocar a situação encerra a contestação.
+      situacao: situacaoAutomatica(item) === 'CONTESTADA' ? 'CONTESTADA' : item.situacao || 'EM ABERTO',
       total: item.total ? String(item.total).replace('.', ',') : '',
       valor_contestado: item.valor_contestado ? String(item.valor_contestado).replace('.', ',') : '',
       pago_ajustado: item.pago_ajustado ? String(item.pago_ajustado).replace('.', ',') : '',
