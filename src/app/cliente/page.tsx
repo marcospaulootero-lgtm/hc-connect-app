@@ -215,6 +215,8 @@ export default function ClientePage() {
 
   function cotacaoVisivelNoDashboard(item: any) {
     const dados = dadosEmissorCotacao(item)
+    // HC_COTACAO_RASCUNHO_V1: rascunho do admin nunca aparece para o cliente.
+    if (String(item?.status || '').toUpperCase() === 'RASCUNHO') return false
     return dados?.excluida !== true && dados?.arquivada_cliente !== true
   }
 

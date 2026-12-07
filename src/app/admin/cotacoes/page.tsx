@@ -21,6 +21,7 @@ export default function CotacoesAdminPage() {
     | 'AGUARDANDO_TRANSPORTADORA'
     | 'DISPONIVEIS'
     | 'ENCERRADAS'
+    | 'RASCUNHOS' // HC_COTACAO_RASCUNHO_V1
   >('TODAS')
   const [filtroArquivamento, setFiltroArquivamento] = useState<'ATIVAS' | 'ARQUIVADAS' | 'EXCLUIDAS' | 'TODAS'>('ATIVAS') // HC_COTACOES_LIXEIRA_V1
   const [filtroDocumentos, setFiltroDocumentos] = useState<'TODOS' | 'COM_ANEXOS' | 'SEM_ANEXOS'>('TODOS')
@@ -855,6 +856,7 @@ export default function CotacoesAdminPage() {
           (filtroVisao === 'EM_ANALISE' && status === 'EM ANÁLISE') ||
           (filtroVisao === 'AGUARDANDO_TRANSPORTADORA' && status === 'AGUARDANDO TRANSPORTADORA') ||
           (filtroVisao === 'DISPONIVEIS' && status === 'COTAÇÃO DISPONÍVEL') ||
+          (filtroVisao === 'RASCUNHOS' && status === 'RASCUNHO') ||
           (filtroVisao === 'ENCERRADAS' && statusEncerrados.includes(status))
 
         const matchArquivamento =
@@ -903,6 +905,7 @@ export default function CotacoesAdminPage() {
   ])
 
   function corStatus(status: string) {
+    if (status === 'RASCUNHO') return 'bg-slate-600/30 text-slate-200 border border-dashed border-slate-400'
     if (status === 'AGUARDANDO ANÁLISE') return 'bg-yellow-400/15 text-yellow-300 border border-yellow-500/40'
     if (status === 'EM ANÁLISE') return 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
     if (status === 'AGUARDANDO TRANSPORTADORA') return 'bg-purple-600/20 text-purple-300 border border-purple-500/40'
@@ -1227,6 +1230,7 @@ export default function CotacoesAdminPage() {
             ['EM_ANALISE', 'Em análise'],
             ['AGUARDANDO_TRANSPORTADORA', 'Aguardando transportadora'],
             ['DISPONIVEIS', 'Disponíveis'],
+            ['RASCUNHOS', 'Rascunhos'],
             ['ENCERRADAS', 'Encerradas'],
           ].map(([valor, rotulo]) => (
             <button
@@ -1537,6 +1541,17 @@ export default function CotacoesAdminPage() {
               >
                 {menuAcoes.item.usuario_id ? 'Alterar login' : 'Vincular login'}
               </button>
+
+              {menuAcoes.item.status === 'RASCUNHO' ? (
+                <a
+                  href={`/admin/cotacoes/nova?editar=${encodeURIComponent(String(menuAcoes.item.id))}`}
+                  onClick={fecharMenuAcoes}
+                  className="mt-1 block w-full rounded-xl border px-3 py-2 text-left text-sm font-black"
+                  style={{ background: '#334155', borderColor: '#94a3b8', color: '#fff' }}
+                >
+                  ✎ Continuar rascunho
+                </a>
+              ) : null}
 
               {/* HC_DUPLICAR_COTACAO_V1: cria uma cotacao independente sem alterar a original */}
               <a

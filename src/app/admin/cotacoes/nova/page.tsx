@@ -1374,6 +1374,86 @@ const totaisAgenteMoedaTela = useMemo(() => {
     }
   }
 
+  // HC_COTACAO_RASCUNHO_V1: guarda tudo o que foi preenchido sem gerar PDF e sem disponibilizar ao cliente.
+  // O e-mail do cliente fica só dentro do rascunho (coluna vazia) para nunca aparecer no portal dele.
+  const podeSalvarRascunho = !cotacaoEditandoId || String(cotacaoOriginal?.status || '').toUpperCase() === 'RASCUNHO'
+
+  async function salvarRascunho() {
+    if (cotacaoFonteId && (!cotacaoCarregada || !cotacaoOriginal)) {
+      alert('Aguarde o carregamento completo da cotação antes de salvar.')
+      return
+    }
+    if (!podeSalvarRascunho) {
+      alert('Esta cotação já foi disponibilizada. Use "Atualizar e disponibilizar".')
+      return
+    }
+
+    setSalvando(true)
+    try {
+      const agora = new Date().toISOString()
+      const payload: any = {
+        origem_solicitacao: 'MANUAL',
+        solicitante_email: null,
+        empresa_solicitante: form.empresa_solicitante || null,
+        solicitante_nome: form.solicitante_nome || null,
+        responsavel_solicitante: form.solicitante_nome || null,
+        cliente_final: form.empresa_solicitante || form.solicitante_nome || null,
+        referencia_cliente: form.referencia_cliente || null,
+        referencia_hc: form.referencia_hc || null,
+        servico: form.servico,
+        tipo_operacao: form.servico,
+        transportadoras_consulta: [form.transportadora],
+        origem: form.origem || null,
+        destino: form.destino || null,
+        moeda: form.moeda || 'USD',
+        valor_mercadoria: numero(form.valor_mercadoria) || null,
+        descricao_mercadoria: form.descricao_mercadoria || null,
+        observacoes: form.observacoes || null,
+        volumes,
+        peso_real: resumo.pesoReal,
+        peso_taxado: resumo.pesoTaxado,
+        status: 'RASCUNHO',
+        dados_emissor: {
+          ...(cotacaoEditandoId ? dadosEmissorBase : {}),
+          ...(cotacaoDuplicandoId ? {
+            duplicada_de_id: cotacaoOriginal?.id || cotacaoDuplicandoId,
+            duplicada_de_referencia: cotacaoOriginal?.referencia_hc || null,
+          } : {}),
+          rascunho: true,
+          rascunho_salvo_em: agora,
+          modelo,
+          form,
+          volumes,
+          itensEnvio: itensEnvio.map((item) => ({ ...item, valor: numero(item.valor) })),
+          itensAgente: usarTabelaServicosAgente ? itensAgente.map((item) => ({ ...item, valor: numero(item.valor) })) : [],
+          resumo,
+          valores,
+          totaisAgenteMoeda: usarTabelaServicosAgente ? totaisAgenteMoedaTela : {},
+          atualizado_em: agora,
+        },
+      }
+
+      const operacao = cotacaoEditandoId
+        ? supabase.from('cotacoes').update(payload).eq('id', cotacaoEditandoId)
+        : supabase.from('cotacoes').insert([payload])
+      const { data, error } = await operacao.select('id').single()
+
+      if (error || !data) {
+        alert('Erro ao salvar rascunho: ' + (error?.message || 'sem retorno do Supabase'))
+        return
+      }
+
+      alert('Rascunho salvo. Ele fica na lista de cotações (filtro Rascunhos) e não aparece para o cliente.')
+      if (!cotacaoEditandoId) {
+        window.location.href = '/admin/cotacoes/nova?editar=' + encodeURIComponent(String(data.id))
+      }
+    } catch (erro: any) {
+      alert('Erro ao salvar rascunho: ' + (erro?.message || erro))
+    } finally {
+      setSalvando(false)
+    }
+  }
+
   async function salvarCotacao(enviarEmail: boolean) {
     if (cotacaoFonteId && (!cotacaoCarregada || !cotacaoOriginal)) {
       alert('Aguarde o carregamento completo da cotação antes de salvar.')
@@ -2281,6 +2361,19 @@ const totaisAgenteMoedaTela = useMemo(() => {
             >
               📄 Gerar prévia PDF
             </button>
+
+            {podeSalvarRascunho && (
+              <button
+                type="button"
+                onClick={salvarRascunho}
+                disabled={salvando || !cotacaoCarregada}
+                className="mt-3 w-full rounded-xl border px-5 py-3 font-black disabled:opacity-60"
+                style={{ background: '#334155', borderColor: '#64748b', color: '#fff' }}
+                title="Guarda o que já foi preenchido, sem gerar PDF e sem aparecer para o cliente"
+              >
+                {salvando ? 'Salvando...' : '💾 Salvar rascunho'}
+              </button>
+            )}
 
             <button
               type="button"

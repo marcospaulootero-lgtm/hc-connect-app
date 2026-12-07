@@ -73,7 +73,8 @@ export default function MinhasCotacoesPage() {
       return
     }
 
-    const lista = data || []
+    // HC_COTACAO_RASCUNHO_V1: rascunho do admin nunca aparece para o cliente.
+    const lista = (data || []).filter((item: any) => String(item?.status || '').toUpperCase() !== 'RASCUNHO')
     setCotacoes(lista)
 
     const { data: filaData, error: filaError } = await supabase.rpc(
