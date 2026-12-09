@@ -335,7 +335,7 @@ const PAISES_COTACAO = CODIGOS_PAISES_COTACAO
   .sort((a, b) => a.localeCompare(b, 'pt-BR'))
 
 
-// HC_CONDICOES_IMPORTACAO_FORMAL_V1: termos obrigatórios em toda cotação de importação formal.
+// HC_CONDICOES_EDITAVEIS_V2: texto padrão editável por cotação.
 const CONDICOES_IMPORTACAO_FORMAL = [
   'SERVIÇO PORTA A PORTA',
   'ENTREGA NO ENDEREÇO DO IMPORTADOR APÓS LIBERAÇÃO',
@@ -486,6 +486,7 @@ export default function NovaCotacaoManualPage() {
     impostosDestino: '',
     descricao_mercadoria: '',
     observacoes: '',
+    condicoesFormal: CONDICOES_IMPORTACAO_FORMAL.join('\n'),
   })
 
   const [volumes, setVolumes] = useState<VolumeCotacao[]>([
@@ -571,6 +572,8 @@ export default function NovaCotacaoManualPage() {
           valor_mercadoria: data.valor_mercadoria != null ? String(data.valor_mercadoria) : dadosEmissor.form.valor_mercadoria || '',
           descricao_mercadoria: data.descricao_mercadoria || dadosEmissor.form.descricao_mercadoria || '',
           observacoes: data.observacoes || dadosEmissor.form.observacoes || '',
+          condicoesFormal: typeof dadosEmissor.form.condicoesFormal === 'string'
+            ? dadosEmissor.form.condicoesFormal : CONDICOES_IMPORTACAO_FORMAL.join('\n'),
         }))
 
         if (Array.isArray(dadosEmissor.itensEnvio) && dadosEmissor.itensEnvio.length > 0) {
@@ -1211,7 +1214,7 @@ const totaisAgenteMoedaTela = useMemo(() => {
     if (String(form.solicitante_email || '').trim()) {
       info('E-mail do cliente', form.solicitante_email)
     }
-    info('Operação', form.servico || '-')
+    info('Operação', usarCamposAgente && form.servico === 'IMPORTAÇÃO FORMAL' ? 'Aéreo' : form.servico || '-')
     info('Origem', form.origem || '-')
     info('Destino', form.destino || '-')
     info('Incoterm', form.incoterm || '-')
@@ -1340,12 +1343,14 @@ const totaisAgenteMoedaTela = useMemo(() => {
     info('Descrição da mercadoria', form.descricao_mercadoria || '-')
     info('Observações comerciais', form.observacoes || '-')
 
-    // HC_CONDICOES_IMPORTACAO_FORMAL_V1: condições obrigatórias no PDF,
-    // independentes das observações editáveis e do envio por e-mail.
+    // HC_CONDICOES_EDITAVEIS_V2: utiliza exclusivamente o texto da cotação.
     if (String(form.servico || '').trim().toUpperCase() === 'IMPORTAÇÃO FORMAL') {
-      secao('CONDIÇÕES DA IMPORTAÇÃO FORMAL')
-      for (const condicao of CONDICOES_IMPORTACAO_FORMAL) {
-        info('•', condicao)
+      const condicoes = form.condicoesFormal.split(/\r?\n/).map((linha) => linha.trim()).filter(Boolean)
+      if (condicoes.length > 0) {
+        secao(usarCamposAgente ? 'CONDIÇÕES DA COTAÇÃO AÉREA' : 'CONDIÇÕES DA IMPORTAÇÃO FORMAL')
+        for (const condicao of condicoes) {
+          info('•', condicao)
+        }
       }
     }
 
@@ -1906,9 +1911,10 @@ const totaisAgenteMoedaTela = useMemo(() => {
                       )}
                       {servicosDisponiveis.map((servico) => (
                         <option key={servico} value={servico}>
-                          {servico
-                            .toLocaleLowerCase('pt-BR')
-                            .replace(/^./, (letra) => letra.toLocaleUpperCase('pt-BR'))}
+                          {usarCamposAgente && servico === 'IMPORTAÇÃO FORMAL'
+                            ? 'Aéreo'
+                            : servico.toLocaleLowerCase('pt-BR')
+                              .replace(/^./, (letra) => letra.toLocaleUpperCase('pt-BR'))}
                         </option>
                       ))}
                     </>
@@ -2310,11 +2316,14 @@ const totaisAgenteMoedaTela = useMemo(() => {
             </div>
             {String(form.servico || '').trim().toUpperCase() === 'IMPORTAÇÃO FORMAL' ? (
               <div className="mt-4 rounded-2xl border border-blue-700/60 bg-blue-950/30 p-4">
-                <p className="mb-2 text-sm font-black text-blue-200">Condições obrigatórias — Importação Formal</p>
-                <ul className="list-disc space-y-1 pl-5 text-sm text-slate-200">
-                  {CONDICOES_IMPORTACAO_FORMAL.map((texto) => <li key={texto}>{texto}</li>)}
-                </ul>
-                <p className="mt-2 text-xs text-slate-400">Inseridas automaticamente no PDF. Não dependem das observações editáveis.</p>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-black text-blue-200">Condições da cotação — {usarCamposAgente ? 'Aéreo' : 'Importação Formal'}</p>
+                  <button type="button" className="rounded-lg border border-blue-700 px-3 py-1 text-xs font-bold text-blue-200" onClick={() => atualizarCampo('condicoesFormal', CONDICOES_IMPORTACAO_FORMAL.join('\n'))}>
+                    Restaurar texto padrão
+                  </button>
+                </div>
+                <textarea aria-label="Condições da cotação" value={form.condicoesFormal} onChange={(e) => atualizarCampo('condicoesFormal', e.target.value)} className="min-h-[130px] w-full rounded-lg border border-blue-900 bg-slate-950 p-3 text-sm text-slate-200" />
+                <p className="mt-2 text-xs text-slate-400">Edite, remova ou acrescente condições, uma por linha. O PDF utilizará o texto salvo nesta cotação.</p>
               </div>
             ) : null}
           </section>
