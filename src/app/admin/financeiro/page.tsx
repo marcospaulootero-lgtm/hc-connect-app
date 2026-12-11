@@ -313,6 +313,11 @@ export default function FinanceiroPage() {
   const [editandoMovimentoId, setEditandoMovimentoId] = useState<string | null>(null)
 
   const [abaPrincipal, setAbaPrincipal] = useState('EXTRATO')
+  const [mesRecuperacao, setMesRecuperacao] = useState(mesAtualFinanceiro())
+  const [percentualRec, setPercentualRec] = useState(100)
+  const [extrasRec, setExtrasRec] = useState('')
+  const [reservaRec, setReservaRec] = useState('')
+  const [saldoRec, setSaldoRec] = useState('')
   const [anoFinanceiro, setAnoFinanceiro] = useState(String(new Date().getFullYear()))
   const [aba, setAba] = useState('EM ABERTO')
   const [pagina, setPagina] = useState(1)
@@ -413,7 +418,9 @@ export default function FinanceiroPage() {
     const abaNormalizada = normalizarBusca(abaUrl)
     const statusNormalizado = normalizarBusca(statusUrl)
 
-    if (abaNormalizada.includes('RESULTADO')) {
+    if (abaNormalizada.includes('RECUPERACAO')) {
+      setAbaPrincipal('RECUPERACAO')
+    } else if (abaNormalizada.includes('RESULTADO')) {
       setAbaPrincipal('RESULTADO')
     } else if (abaNormalizada.includes('PROCESS')) {
       setAbaPrincipal('PROCESSOS')
@@ -6987,6 +6994,25 @@ export default function FinanceiroPage() {
   }
 
   function exportarPdfDoFiltro() {
+    if (abaPrincipal === 'RECUPERACAO') {
+      const r = dadosRecuperacaoCaixa()
+      abrirPdfDoFiltro({
+        titulo: 'Recuperação de Caixa HC',
+        subtitulo: 'Simulação gerencial, não representa saldo conciliado ou autorização de retirada. Recebimentos históricos não são somados novamente.',
+        filtros: [{ label: 'Mês', valor: mesRecuperacao }, { label: 'Recebíveis considerados', valor: percentualRec + '%' }, { label: 'Base do saldo', valor: r.base }],
+        cards: [
+          { label: 'Recebido no mês', valor: moeda(r.mes.valorRecebido), detalhe: 'Conforme financeiro' },
+          { label: 'Profit apurado', valor: moeda(r.mes.profitRecebido), detalhe: 'Exclui processos sem custo' },
+          { label: 'Saldo do cenário', valor: r.temSaldo ? moeda(r.saldo) : 'Não informado', detalhe: r.base },
+          { label: 'Obrigações conhecidas', valor: moeda(r.obrigacoes), detalhe: 'Transportadoras, terceiros e despesas pendentes' },
+          { label: 'Caixa projetado', valor: r.temSaldo ? moeda(r.projetado) : 'Não calculado', detalhe: 'Projeção condicional; não equivale a caixa livre confirmado' },
+          { label: 'Processos sem custo', valor: String(r.semCusto.length), detalhe: r.incompleto ? 'Dados incompletos: não liberar pagamentos pelo cenário' : 'Todos os períodos' },
+        ],
+        cabecalhos: ['Composição', 'Valor'],
+        linhas: r.etapas.map(e => [e.label, moeda(e.valor)]),
+      })
+      return
+    }
     if (abaPrincipal === 'PROCESSOS') {
       abrirPdfDoFiltro({
         titulo: 'Processos faturados filtrados',
@@ -7476,6 +7502,147 @@ export default function FinanceiroPage() {
     )
   }
 
+
+  // HC_RECUPERACAO_CAIXA_V1 — leitura e cenários; não grava lançamentos.
+  function dadosRecuperacaoCaixa() {
+    const mes = calcularResultadoDoMes(mesRecuperacao)
+    const pos = resumoPosicaoAtual
+    const hoje = dataHojeFinanceiro()
+    const limite = new Date(hoje + 'T12:00:00Z')
+    limite.setUTCDate(limite.getUTCDate() + 7)
+    const ate = limite.toISOString().slice(0, 10)
+    const recebiveis = lancamentos.filter(item => ['EM ABERTO', 'ATRASADO'].includes(statusCobranca(item)))
+    const somaReceber = (lista: any[]) => lista.reduce((a, item) => a + Number(item.valor_cobranca || 0), 0)
+    const receber = somaReceber(recebiveis)
+    const atrasado = somaReceber(recebiveis.filter(item => statusCobranca(item) === 'ATRASADO'))
+    const previsto = receber * percentualRec / 100
+    const faturas = faturasTransportadorasCaixa.filter(item => {
+      const m = normalizarBusca(item.moeda || 'BRL')
+      return (m === 'BRL' || m === 'R$' || m.includes('REAL')) && saldoPendenteFaturaTransportadora(item) > 0
+    })
+    const somaFaturas = (lista: any[]) => lista.reduce((a, item) => a + saldoPendenteFaturaTransportadora(item), 0)
+    const vencidas = somaFaturas(faturas.filter(item => { const d = normalizarData(item.vencimento); return !!d && d < hoje }))
+    const proximas = somaFaturas(faturas.filter(item => { const d = normalizarData(item.vencimento); return !!d && d >= hoje && d <= ate }))
+    const transportadoras = Number(pos.compromissoTransportadoras || 0)
+    const terceiros = Number(pos.compromissoTerceiros || 0)
+    const despesas = movimentacoes.filter(item =>
+      (ehDespesaComum(item) || ehPagamentoEmprestimo(item)) && item.impacta_caixa !== false &&
+      statusMovimento(item) !== 'PAGO' && !/CANCEL|IGNOR|ESTORN/.test(normalizarBusca(item.status || ''))
+    ).reduce((a, item) => a + Math.max(0, numero(item.valor || 0)), 0)
+    const obrigacoes = transportadoras + terceiros + despesas
+    const reserva = Math.max(0, Number(pos.reservaConstituida || 0))
+    const adicional = Math.max(0, numero(reservaRec))
+    const extras = Math.max(0, numero(extrasRec))
+    const manual = saldoRec.trim() !== ''
+    const temSaldo = manual || pos.possuiContas
+    const saldo = manual ? numero(saldoRec) : Number(pos.saldoBancarioReal || 0)
+    const base = manual ? 'Saldo manual (simulação)' : pos.possuiContas ? 'Saldo cadastrado' : 'Sem saldo cadastrado'
+    const agora = saldo - obrigacoes - reserva - adicional - extras
+    const projetado = agora + previsto
+    const semCusto = lancamentos.filter(item => statusCobranca(item) === 'PAGO' && aguardandoCustoProcesso(item))
+    const pendencias = extratoBancario.filter(item => item.status === 'A_CONCILIAR').length
+    const repasse = mes.processosDetalhados.reduce((a, item) => a + calcularCustos(item), 0)
+    const sobra = mes.valorRecebido - repasse - mes.saidasCaixaMes + mes.entradasCaixaMes
+    const anterior = new Date(mesRecuperacao + '-15T12:00:00Z')
+    anterior.setUTCMonth(anterior.getUTCMonth() - 1)
+    const mesAnterior = calcularResultadoDoMes(anterior.toISOString().slice(0, 7))
+    const etapas = [
+      { label: 'Recebíveis selecionados', valor: previsto },
+      { label: 'Transportadoras vencidas', valor: -vencidas },
+      { label: 'Transportadoras — hoje e próximos 7 dias', valor: -proximas },
+      { label: 'Demais faturas de transportadoras', valor: -Math.max(0, transportadoras - vencidas - proximas) },
+      { label: 'Terceiros de processos recebidos', valor: -terceiros },
+      { label: 'Despesas e parcelas pendentes lançadas', valor: -despesas },
+      { label: 'Custos adicionais não provisionados', valor: -extras },
+      { label: 'Reserva constituída', valor: -reserva },
+      { label: 'Reserva adicional desejada', valor: -adicional },
+    ]
+    const incompleto = loading || loadingMovimentos || loadingContasBancarias || loadingExtratoBancario || loadingCompromissosCaixa || !!erroContasBancarias || !!erroExtratoBancario || !pos.compromissosConfiaveis
+    return { mes, mesAnterior, receber, atrasado, previsto, obrigacoes, reserva, extras, adicional, temSaldo, saldo, base, agora, projetado, semCusto, pendencias, sobra, etapas, incompleto }
+  }
+
+  function renderRecuperacaoCaixa() {
+    const r = dadosRecuperacaoCaixa()
+    const pos = resumoPosicaoAtual
+    const conc = resumoConciliacaoBancaria
+    const cor = (v: number) => v >= 0 ? 'text-emerald-700' : 'text-red-700'
+    const card = (titulo: string, valor: string, detalhe: string, classe = 'text-slate-950') => (
+      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
+        <p className="text-xs font-black uppercase tracking-wide text-slate-500">{titulo}</p>
+        <p className={'mt-2 text-2xl font-black ' + classe}>{valor}</p>
+        <p className="mt-1 text-xs font-semibold text-slate-500">{detalhe}</p>
+      </div>
+    )
+    const caixa = (v: number) => r.temSaldo ? moeda(v) : 'A calcular'
+    return (
+      <section className="space-y-5">
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div><p className="text-xs font-black uppercase tracking-widest text-blue-700">Recuperação de Caixa</p><h2 className="mt-1 text-2xl font-black text-slate-950">Quanto falta para regularizar a HC?</h2><p className="mt-1 text-sm text-slate-600">O mês filtra os recebimentos históricos. A posição atual reúne todos os períodos, independentemente do filtro anual.</p></div>
+            <label className="text-sm font-bold text-slate-600">Mês dos recebimentos <input type="month" min="2022-01" max={mesAtualFinanceiro()} value={mesRecuperacao} onChange={e => { if (e.target.value && e.target.value <= mesAtualFinanceiro()) setMesRecuperacao(e.target.value) }} className="rounded-xl border p-2" /></label>
+          </div>
+          <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {card('Recebido no mês', moeda(r.mes.valorRecebido), r.mes.processos + ' processos pagos', 'text-emerald-700')}
+            {card('Profit apurado', moeda(r.mes.profitRecebido), 'Exclui processos sem custo', cor(r.mes.profitRecebido))}
+            {card('Sobra registrada no mês', moeda(r.sobra), 'Mesmo critério da Visão Executiva; não é saldo bancário', cor(r.sobra))}
+            {card('Recebido sem custo lançado', moeda(r.mes.valorRecebidoSemCusto), r.mes.semCusto + ' processos', 'text-amber-700')}
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {card('Recebido no mês anterior', moeda(r.mesAnterior.valorRecebido), formatarMesVisual(r.mesAnterior.mesRef))}
+            {card('Variação dos recebimentos', moeda(r.mes.valorRecebido - r.mesAnterior.valorRecebido), 'Mês selecionado menos anterior; o mês atual pode estar incompleto', cor(r.mes.valorRecebido - r.mesAnterior.valorRecebido))}
+          </div>
+        </section>
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 className="text-xl font-black text-slate-950">Posição atual e simulação</h3>
+          <p className="mt-1 text-sm text-slate-600">O saldo bancário deve incluir tudo que já entrou. Os recebimentos do mês não são somados novamente.</p>
+          <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {card('Saldo bancário cadastrado', pos.possuiContas ? moeda(pos.saldoBancarioReal) : 'Não informado', 'Atualize em Caixa & Fundo')}
+            {card('A receber', moeda(r.receber), moeda(r.atrasado) + ' em atraso', 'text-emerald-700')}
+            {card('Obrigações conhecidas', moeda(r.obrigacoes), 'Transportadoras, terceiros, despesas e parcelas pendentes', 'text-red-700')}
+            {card('Caixa após obrigações e reservas', caixa(r.agora), 'Sem recebimentos futuros · ' + r.base, r.temSaldo ? cor(r.agora) : 'text-slate-950')}
+          </div>
+          <div className="mt-4 grid gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 md:grid-cols-2 xl:grid-cols-4">
+            <label className="text-sm font-bold">Saldo alternativo (opcional)<input className="mt-2 w-full rounded-lg border p-2" inputMode="decimal" placeholder="Usar saldo dos bancos" value={saldoRec} onChange={e => setSaldoRec(e.target.value)} /></label>
+            <label className="text-sm font-bold">Recebíveis esperados: {percentualRec}%<input className="mt-3 w-full" type="range" min="0" max="100" step="5" value={percentualRec} onChange={e => setPercentualRec(Number(e.target.value))} /></label>
+            <label className="text-sm font-bold">Custos adicionais não provisionados<input className="mt-2 w-full rounded-lg border p-2" inputMode="decimal" placeholder="0,00" value={extrasRec} onChange={e => setExtrasRec(e.target.value)} /></label>
+            <label className="text-sm font-bold">Reserva adicional desejada<input className="mt-2 w-full rounded-lg border p-2" inputMode="decimal" placeholder="0,00" value={reservaRec} onChange={e => setReservaRec(e.target.value)} /></label>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">Simulação temporária; não grava lançamentos. Informe apenas custos ainda não incluídos nas obrigações.</p>
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <div className="rounded-2xl border p-4"><h4 className="mb-3 font-black">Composição e prioridades de regularização</h4>{r.etapas.map(e => <div key={e.label} className="flex justify-between gap-3 border-b border-slate-100 py-2 text-sm"><span>{e.label}</span><strong className={cor(e.valor)}>{moeda(e.valor)}</strong></div>)}</div>
+            <div className="space-y-3">
+              {card('Caixa projetado após regularização', caixa(r.projetado), 'Saldo + recebíveis selecionados − obrigações − extras − reservas', r.temSaldo ? cor(r.projetado) : 'text-slate-950')}
+              {card('Recursos adicionais necessários', caixa(Math.max(0, -r.projetado)), 'Déficit do cenário após recebíveis e reservas', 'text-blue-700')}
+              {card('Cobertura dos compromissos conhecidos', r.temSaldo ? (r.obrigacoes > 0 ? (Math.max(0, r.saldo) / r.obrigacoes * 100).toFixed(1) + '%' : 'Sem obrigações registradas') : 'A calcular', 'Saldo informado / obrigações conhecidas')}
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm font-semibold text-amber-900">{r.incompleto ? 'Dados em carregamento, com erro ou faturas em outra moeda. Não use o cenário para liberar pagamentos ou retiradas.' : 'Projeção condicional, não confirma quitação, conciliação ou lucro distribuível.'} {pos.qtdFaturasMoedaNaoBRL > 0 && (pos.qtdFaturasMoedaNaoBRL + ' fatura(s) em outra moeda não incluída(s).')}</p>
+            </div>
+          </div>
+        </section>
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 className="text-xl font-black">Pendências antes de considerar o caixa regularizado</h3>
+          <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {card('Conciliação bancária', conc.status, 'Saldo esperado: ' + moeda(conc.saldoEsperado), conc.status === 'CONCILIADO' ? 'text-emerald-700' : 'text-amber-700')}
+            {card('Diferença a conciliar', pos.possuiContas ? moeda(conc.diferenca) : 'Sem saldo', 'Banco cadastrado menos saldo esperado')}
+            {card('Movimentos a conciliar', String(r.pendencias), 'Extrato importado', 'text-amber-700')}
+            {card('Processos pagos sem custo', String(r.semCusto.length), 'Todos os períodos · ' + moeda(r.semCusto.reduce((a, item) => a + Number(item.valor_cobranca || 0), 0)) + ' recebidos', 'text-amber-700')}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" onClick={() => mudarAbaPrincipal('FUNDO')}>Atualizar saldos / conciliar</button>
+            <button type="button" className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" onClick={() => { setAnoFinanceiro(mesRecuperacao.slice(0,4)); setMesResultado(mesRecuperacao); mudarAbaPrincipal('RESULTADO') }}>Ver custos e resultado do mês</button>
+            <a href="/admin/faturas-transportadoras" className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white">Conferir faturas DHL/FedEx</a>
+            <button type="button" className="rounded-xl bg-blue-600 px-4 py-3 text-sm font-bold text-white" onClick={() => mudarAbaPrincipal('DESPESAS')}>Conferir despesas</button>
+          </div>
+        </section>
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+          <h3 className="text-xl font-black">Recebimentos que contribuíram no mês</h3>
+          <p className="mt-1 text-sm text-slate-600">Contribuição econômica por processo, sem presumir que um recebimento quitou uma dívida específica.</p>
+          <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-slate-900 text-white"><tr>{['Recebimento','Cliente','AWB / Fatura','Recebido','Custos registrados','Profit apurado'].map(t => <th key={t} className="p-3">{t}</th>)}</tr></thead><tbody>
+            {[...r.mes.processosDetalhados].sort((a,b) => Number(b.valor_cobranca || 0) - Number(a.valor_cobranca || 0)).map((item,i) => <tr key={item.id || i} className="border-b border-slate-100"><td className="p-3">{dataRecebimentoProcesso(item) || '—'}</td><td className="p-3 font-bold">{item.cliente || '—'}</td><td className="p-3">{item.awb || '—'} / {item.fatura || '—'}</td><td className="p-3 font-bold text-emerald-700">{moeda(item.valor_cobranca)}</td><td className="p-3">{moeda(calcularCustos(item))}</td><td className="p-3 font-bold">{aguardandoCustoProcesso(item) ? 'Aguardando custo' : moeda(calcularProfit(item))}</td></tr>)}
+          </tbody></table>{!r.mes.processosDetalhados.length && <p className="p-4 text-sm text-slate-500">Nenhum recebimento registrado neste mês.</p>}</div>
+        </section>
+      </section>
+    )
+  }
 
   function renderExtratoGeral() {
     const resumoDono = resumoExtratoGeralAno
@@ -8110,6 +8277,7 @@ export default function FinanceiroPage() {
         <TabButton ativo={abaPrincipal === 'DESPESAS'} onClick={() => mudarAbaPrincipal('DESPESAS')}>Despesas</TabButton>
         <TabButton ativo={abaPrincipal === 'SOCIOS'} onClick={() => mudarAbaPrincipal('SOCIOS')}>Retiradas / Sócios</TabButton>
         <TabButton ativo={abaPrincipal === 'FUNDO'} onClick={() => mudarAbaPrincipal('FUNDO')}>Caixa & Fundo</TabButton>
+        <TabButton ativo={abaPrincipal === 'RECUPERACAO'} onClick={() => mudarAbaPrincipal('RECUPERACAO')}>Recuperação de Caixa</TabButton>
       </section>
 
       {abaPrincipal === 'PROCESSOS' && (
@@ -9215,6 +9383,7 @@ export default function FinanceiroPage() {
       )}
 
       {abaPrincipal === 'EXTRATO' && renderExtratoGeral()}
+      {abaPrincipal === 'RECUPERACAO' && renderRecuperacaoCaixa()}
 
       {abaPrincipal === 'RESULTADO' && (() => {
         // HC_RESULTADO_MENSAL_SIMPLES_V1: uma conta só, de cima para baixo. Mesmos números de calcularResultadoDoMes.
