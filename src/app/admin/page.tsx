@@ -38,6 +38,16 @@ export default function DashboardPage() {
   // HC_DASHBOARD_FOCO_V1
   const [ocultarValores, setOcultarValores] = useState(false)
   const [mostrarTodasAcoes, setMostrarTodasAcoes] = useState(false)
+  // HC_DASH_EXECUTIVO_V1
+  const [mesComparado, setMesComparado] = useState(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0,7))
+  const [mesBaseComparacao, setMesBaseComparacao] = useState(() => {
+    const mes = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }).slice(0,7)
+    return String(Number(mes.slice(0,4))-1) + mes.slice(4)
+  })
+  const [modoComparacao, setModoComparacao] = useState<'MES' | 'YTD' | '6M' | '12M'>('MES')
+  const [diasEquivalentes, setDiasEquivalentes] = useState(true)
+  const [bancosExecutivo, setBancosExecutivo] = useState<any[] | null>(null)
+  const [pendenciasBancoExecutivo, setPendenciasBancoExecutivo] = useState<number | null>(null)
 
   useEffect(() => {
     try {
@@ -130,6 +140,8 @@ export default function DashboardPage() {
       itensFaturasTransportadorasCarregados,
       logRastreioRes,
       aliasesClientesCarregados,
+      bancosRes,
+      pendenciasBancoRes,
     ] = await Promise.all([
       supabase.from('perfis').select('*').order('nome'),
       carregarTodos('embarques', 'criado_em', false),
@@ -147,6 +159,8 @@ export default function DashboardPage() {
         .limit(1)
         .maybeSingle(),
       carregarAliasesClientes(supabase),
+      supabase.from('financeiro_contas_bancarias').select('id,banco,nome_conta,saldo_atual,data_referencia').eq('ativo', true).order('banco'),
+      supabase.from('financeiro_extrato_movimentos').select('id', { count: 'exact', head: true }).eq('status', 'A_CONCILIAR'),
     ])
 
     if (perfisRes.error) console.error('Erro ao carregar perfis:', perfisRes.error.message)
@@ -163,6 +177,8 @@ export default function DashboardPage() {
     setItensFaturasTransportadoras(itensFaturasTransportadorasCarregados || [])
     setUltimoRastreio(logRastreioRes.data || null)
     setAliasesClientes(aliasesClientesCarregados || [])
+    setBancosExecutivo(bancosRes.error ? null : bancosRes.data || [])
+    setPendenciasBancoExecutivo(pendenciasBancoRes.error ? null : pendenciasBancoRes.count ?? null)
 
     if (mostrarLoading) setCarregando(false)
   }
@@ -713,7 +729,7 @@ export default function DashboardPage() {
       return acc
     }, 0)
 
-    const aReceber = emAberto.reduce((acc, item) => acc + numero(item.valor_cobranca), 0)
+    const aReceber = [...emAberto, ...atrasado].reduce((acc, item) => acc + numero(item.valor_cobranca), 0)
     const vencido = atrasado.reduce((acc, item) => acc + numero(item.valor_cobranca), 0)
     const totalAguardandoCusto = aguardandoCusto.reduce((acc, item) => acc + numero(item.valor_cobranca), 0)
 
@@ -1491,45 +1507,6 @@ export default function DashboardPage() {
     }
   }, [embarques, periodoGrafico])
 
-  const graficoFinanceiro = useMemo(() => {
-    const meses: string[] = []
-
-    for (let i = 5; i >= 0; i--) {
-      const data = new Date()
-      data.setMonth(data.getMonth() - i)
-      meses.push(data.toISOString().slice(0, 7))
-    }
-
-    const linhas = meses.map((mes) => {
-      const pagos = financeiro.filter((item) => {
-        if (statusCobranca(item) !== 'PAGO') return false
-
-        const mesBase = item.mes_profit || mesDaData(item.recebimento) || mesDaData(item.vencimento_cobranca)
-        return mesBase === mes
-      })
-
-      const recebido = pagos.reduce((acc, item) => acc + numero(item.valor_cobranca), 0)
-      const profit = pagos.reduce((acc, item) => {
-        if (aguardandoCustoProcesso(item)) return acc
-        return acc + calcularProfit(item)
-      }, 0)
-
-      return {
-        mes,
-        label: formatarMesCurto(mes),
-        recebido,
-        profit,
-      }
-    })
-
-    const maior = Math.max(...linhas.map((item) => Math.max(item.recebido, item.profit)), 1)
-
-    return {
-      linhas,
-      maior,
-    }
-  }, [financeiro])
-
   const statusOperacionais = useMemo(() => {
     const lista = [
       { nome: 'Aguardando coleta', total: operacionalResumo.aguardandoColeta, cor: 'orange' },
@@ -1587,6 +1564,127 @@ export default function DashboardPage() {
       .map(({ item }) => item)
   }, [alertasCriticos, conciliacaoTransportadoras])
 
+  // Comparação pelo recebimento efetivo e pagamentos de despesas/retiradas.
+  // A posição bancária permanece atual, mesmo com períodos históricos selecionados.
+  const hojeExecutivo = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  const mesHojeExec = hojeExecutivo.slice(0,7)
+  const diaHojeExec = Number(hojeExecutivo.slice(8,10))
+  const deslocarMesExec = (mes: string, deslocamento: number) => {
+    const [ano, m] = mes.split('-').map(Number)
+    return new Date(Date.UTC(ano,m-1+deslocamento,1)).toISOString().slice(0,7)
+  }
+  const ultimoDiaExec = (mes: string) => {
+    const [ano,m] = mes.split('-').map(Number)
+    return new Date(Date.UTC(ano,m,0)).getUTCDate()
+  }
+  const diaLimiteExec = diasEquivalentes && (mesComparado === mesHojeExec || mesBaseComparacao === mesHojeExec) ? diaHojeExec : 31
+  const fimExec = (mes: string) => mes + '-' + String(Math.min(ultimoDiaExec(mes), diaLimiteExec, mes === mesHojeExec ? diaHojeExec : 31)).padStart(2,'0')
+  const inicioExec = (mes: string) => (modoComparacao === 'YTD' ? mes.slice(0,4)+'-01' : deslocarMesExec(mes, modoComparacao === '6M' ? -5 : modoComparacao === '12M' ? -11 : 0))+'-01'
+  function dataRecebExec(item: any) {
+    return normalizarData(item.recebimento) || normalizarData(item.recebimento_cliente) || normalizarData(item.data_recebimento) || normalizarData(item.data_pagamento)
+  }
+  function apurarExec(inicio: string, fim: string) {
+    const pagos = financeiro.filter(item => {const d = dataRecebExec(item); return !!d && d >= inicio && d <= fim})
+    const comCusto = pagos.filter(item => !aguardandoCustoProcesso(item))
+    const semCusto = pagos.filter(item => aguardandoCustoProcesso(item))
+    const movs = movimentacoes.filter(item => {
+      if (statusMovimento(item) !== 'PAGO' || item.impacta_resultado === false) return false
+      const d = normalizarData(item.data_pagamento)
+      // Sem dia de pagamento só é possível incluir meses integralmente abrangidos.
+      const ref = String(item.mes_referencia || '')
+      return d ? d >= inicio && d <= fim : /^\d{4}-\d{2}$/.test(ref) && ref+'-01' >= inicio && ref+'-'+String(ultimoDiaExec(ref)).padStart(2,'0') <= fim
+    })
+    const recebido = pagos.reduce((a,item)=>a+numero(item.valor_cobranca),0)
+    const profit = comCusto.reduce((a,item)=>a+calcularProfit(item),0)
+    const custos = comCusto.reduce((a,item)=>a+calcularCustos(item),0)
+    const pendente = semCusto.reduce((a,item)=>a+numero(item.valor_cobranca),0)
+    const despesas = movs.filter(item => ['DESPESA','PAGAMENTO_EMPRESTIMO'].includes(item.tipo)).reduce((a,item)=>a+numero(item.valor),0)
+    const retiradas = movs.filter(item => ['RETIRADA_SOCIO','PAGAMENTO_SOCIO','REEMBOLSO_SOCIO'].includes(item.tipo)).reduce((a,item)=>a+numero(item.valor),0)
+    return { recebido, profit, custos, pendente, semCusto: semCusto.length, despesas, retiradas, antes:profit-despesas, resultado:profit-despesas-retiradas, margem:recebido>0?profit/recebido*100:0, processos:pagos.length, ticket:pagos.length?recebido/pagos.length:0, pagos }
+  }
+  const comparativoExec = useMemo(() => {
+    const base = apurarExec(inicioExec(mesBaseComparacao), fimExec(mesBaseComparacao))
+    const atual = apurarExec(inicioExec(mesComparado), fimExec(mesComparado))
+    const n = modoComparacao === '12M' ? 12 : modoComparacao === 'YTD' ? Number(mesComparado.slice(5,7)) : 6
+    const evolucao = Array.from({length:n},(_,i)=>{
+      const mes = deslocarMesExec(mesComparado,i-n+1)
+      return {mes, ...apurarExec(mes+'-01', mes === mesComparado ? fimExec(mes) : mes+'-'+String(ultimoDiaExec(mes)).padStart(2,'0'))}
+    })
+    const nAnual = Math.min(Number(mesBaseComparacao.slice(5,7)),Number(mesComparado.slice(5,7)))
+    const anoA = mesBaseComparacao.slice(0,4), anoB = mesComparado.slice(0,4)
+    const anual = Array.from({length:nAnual},(_,i)=>{
+      const m=String(i+1).padStart(2,'0'), a=anoA+'-'+m,b=anoB+'-'+m
+      const corte = i === nAnual-1 && diasEquivalentes && (a===mesHojeExec || b===mesHojeExec) ? diaHojeExec : 31
+      const ate = (v:string)=>v+'-'+String(Math.min(ultimoDiaExec(v),corte)).padStart(2,'0')
+      return {mes:m, base:apurarExec(anoA+'-01-01',ate(a)).resultado, atual:apurarExec(anoB+'-01-01',ate(b)).resultado}
+    })
+    const clientes = new Map<string,{nome:string,valor:number}>()
+    atual.pagos.forEach(item=>{
+      const nome = nomeCanonicoCliente(item.cliente || 'Não informado',mapaAliases) || 'Não informado'
+      const chave = normalizarIdentidade(nome) || nome
+      const anterior = clientes.get(chave)
+      clientes.set(chave,{nome:anterior?.nome || nome,valor:(anterior?.valor || 0)+numero(item.valor_cobranca)})
+    })
+    return {base,atual,evolucao,anual,clientes:[...clientes.values()].sort((a,b)=>b.valor-a.valor).slice(0,5)}
+  },[financeiro,movimentacoes,mesComparado,mesBaseComparacao,modoComparacao,diasEquivalentes,hojeExecutivo,mapaAliases])
+
+  const exMoney = (v:number) => exibirValor(moeda(v))
+  const exPct = (v:number) => ocultarValores ? '•••' : v.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+'%'
+  const exDelta = (a:number,b:number,pontos=false) => {
+    if (ocultarValores) return '•••'
+    if (pontos) return (b-a>=0?'+':'')+(b-a).toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+' p.p.'
+    if (a===0) return b===0?'—':'Sem base'
+    const v=(b-a)/Math.abs(a)*100
+    return (v>=0?'+':'')+v.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+'%'
+  }
+  const ex = comparativoExec.atual, baseEx = comparativoExec.base
+  const indicadoresExec = [
+    {nome:'Receita recebida',icon:'↗',a:baseEx.recebido,b:ex.recebido,fmt:exMoney},
+    {nome:'Profit bruto',icon:'▤',a:baseEx.profit,b:ex.profit,fmt:exMoney},
+    {nome:'Margem de profit apurado',icon:'%',a:baseEx.margem,b:ex.margem,fmt:exPct,pontos:true},
+    {nome:'Resultado após retiradas',icon:'⌁',a:baseEx.resultado,b:ex.resultado,fmt:exMoney},
+    {nome:'Processos pagos',icon:'▣',a:baseEx.processos,b:ex.processos,fmt:(v:number)=>String(v)},
+    {nome:'Ticket médio',icon:'◈',a:baseEx.ticket,b:ex.ticket,fmt:exMoney},
+  ]
+  const linhasComparacaoExec = [...indicadoresExec,
+    {nome:'Custos diretos apurados',a:baseEx.custos,b:ex.custos,fmt:exMoney,inverter:true},
+    {nome:'Despesas e empréstimos pagos',a:baseEx.despesas,b:ex.despesas,fmt:exMoney,inverter:true},
+    {nome:'Retiradas pagas',a:baseEx.retiradas,b:ex.retiradas,fmt:exMoney,inverter:true},
+    {nome:'Resultado antes das retiradas',a:baseEx.antes,b:ex.antes,fmt:exMoney},
+    {nome:'Recebido aguardando custo',a:baseEx.pendente,b:ex.pendente,fmt:exMoney,inverter:true},
+  ]
+  const faturasPendentesExec = faturasResumo.ativas.filter(item=>['EM ABERTO','VENCIDA'].includes(statusFaturaTransportadora(item)))
+  const faturasBRLExec = faturasPendentesExec.filter(item=>{const m=normalizarBusca(item.moeda||'BRL');return m==='BRL'||m==='R$'||m.includes('REAL')})
+  const faturasOutrasExec = faturasPendentesExec.length-faturasBRLExec.length
+  const pagarExec = faturasBRLExec.reduce((a,item)=>a+Math.max(0,saldoFaturaTransportadora(item)),0)
+  const terceirosExec = financeiro.filter(item=>numero(item.debito_terceiro||item.terceiros||item.profit_terceiros||item.valor_terceiros)>0 && !String(item.pgta_terceiros||item.pago_terceiros||item.status_terceiro||item.status_terceiros||'').trim().toUpperCase().includes('PAGO')).reduce((a,item)=>a+numero(item.debito_terceiro||item.terceiros||item.profit_terceiros||item.valor_terceiros),0)
+  const bancosOkExec = !!bancosExecutivo?.length
+  const saldoExec = (bancosExecutivo||[]).reduce((a,item)=>a+Number(item.saldo_atual||0),0)
+  const obrExec = pagarExec+terceirosExec
+  const saldoAposExec = saldoExec-obrExec
+  const saldoProjetadoExec = saldoAposExec+financeiroResumo.aReceber
+  const painelExec = 'min-w-0 rounded-xl border border-blue-900/80 bg-gradient-to-br from-[#0b1a33] to-[#061020] p-4 shadow-sm'
+  const tituloExec = 'mb-3 flex items-center gap-2 text-sm font-black text-slate-100'
+  const linhaExec = (nome:string,valor:string,cor='text-slate-100') => <div key={nome} className="flex items-center justify-between gap-2 border-b border-slate-800/80 py-2 text-xs"><span className="text-slate-300">{nome}</span><strong className={cor+' text-right whitespace-nowrap'}>{valor}</strong></div>
+  const dataLabelExec = (d:string) => d.split('-').reverse().join('/')
+  const renderGraficoExec = (anual=false) => {
+    if (ocultarValores) return <p className="py-12 text-center text-sm text-slate-400">Valores ocultos</p>
+    const dados = anual ? comparativoExec.anual.map(x=>({label:formatarMesCurto('2000-'+x.mes),a:x.base,b:x.atual,c:0})) : comparativoExec.evolucao.map(x=>({label:formatarMesCurto(x.mes),a:x.recebido,b:x.profit,c:x.resultado}))
+    const vals = dados.flatMap(d=>anual?[d.a,d.b]:[d.a,d.b,d.c])
+    const max = Math.max(1,...vals,0), min = Math.min(0,...vals)
+    const y=(v:number)=>12+(max-v)/(max-min)*124
+    const w=390/dados.length, x=(i:number)=>66+w*(i+.5)
+    const linha=(k:'a'|'b'|'c')=>dados.map((d,i)=>x(i)+','+y(d[k])).join(' ')
+    const ticks=Array.from({length:5},(_,i)=>min+(max-min)*i/4)
+    const c1='#38bdf8',c2='#10b981',c3='#c084fc'
+    return <svg viewBox="0 0 470 160" className="h-auto w-full" role="img" aria-label={anual?'Resultado acumulado por ano':'Receita, profit e resultado por mês'}>
+      {ticks.map((v,i)=><g key={i}><line x1="65" x2="456" y1={y(v)} y2={y(v)} stroke="#263b59" strokeWidth=".7"/><text x="59" y={y(v)+3} textAnchor="end" fill="#94a3b8" fontSize="9">{(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})} mil</text></g>)}
+      {!anual&&dados.map((d,i)=><g key={i}><rect x={x(i)-w*.30} y={Math.min(y(0),y(d.a))} width={w*.27} height={Math.abs(y(d.a)-y(0))} rx="2" fill={c1}/><rect x={x(i)} y={Math.min(y(0),y(d.b))} width={w*.27} height={Math.abs(y(d.b)-y(0))} rx="2" fill={c2}/><title>{d.label}: {moeda(d.a)} receita · {moeda(d.b)} profit · {moeda(d.c)} resultado</title></g>)}
+      {anual?<><polyline points={linha('a')} stroke={c1} strokeWidth="2.5" fill="none"/><polyline points={linha('b')} stroke={c2} strokeWidth="2.5" fill="none"/></>:<polyline points={linha('c')} stroke={c3} strokeWidth="2" fill="none"/>}
+      {dados.map((d,i)=><g key={i}>{anual?<><circle cx={x(i)} cy={y(d.a)} r="2.8" fill={c1}/><circle cx={x(i)} cy={y(d.b)} r="2.8" fill={c2}/></>:<circle cx={x(i)} cy={y(d.c)} r="2.8" fill={c3}/>}<text x={x(i)} y="152" fill="#cbd5e1" textAnchor="middle" fontSize="10">{d.label}</text></g>)}
+    </svg>
+  }
+
   return (
     <main className="hc-dash min-h-screen bg-[#020817] text-white">
       <AdminUsuariosOnline />
@@ -1594,7 +1692,7 @@ export default function DashboardPage() {
         {/* HC_DASHBOARD_FOCO_V1: layout de uma tela. Cálculos e consultas inalterados. */}
         <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-2xl font-black tracking-tight">Dashboard</h1>
+            <h1 className="text-2xl font-black tracking-tight">Dashboard Executivo</h1>
             <span className="text-sm font-semibold capitalize text-slate-400">{periodoCards}</span>
             <span className="text-xs text-slate-500">Atualizado {agora.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>
           </div>
@@ -1630,47 +1728,43 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        <section aria-label="Indicadores do mês" className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-          <IndicadorFoco
-            titulo="A receber"
-            valor={exibirValor(moeda(financeiroResumo.aReceber))}
-            detalhe={financeiroResumo.vencido > 0 ? `${exibirValor(moeda(financeiroResumo.vencido))} vencido` : `${financeiroResumo.emAberto.length} processos em aberto`}
-            tom={financeiroResumo.vencido > 0 ? 'perigo' : 'neutro'}
-            href="/admin/financeiro?aba=PROCESSOS&status=EM%20ABERTO"
-          />
-          <IndicadorFoco
-            titulo="Recebido no mês"
-            valor={exibirValor(moeda(financeiroResumo.valorRecebidoMes))}
-            detalhe={`${financeiroResumo.pagosMes.length} processos pagos`}
-            href="/admin/financeiro?aba=RESULTADO"
-          />
-          <IndicadorFoco
-            titulo="Profit bruto"
-            valor={exibirValor(moeda(financeiroResumo.profitBrutoProcessosMes))}
-            valorTom={financeiroResumo.profitBrutoProcessosMes < 0 ? 'perigo' : undefined}
-            detalhe={metaHc.meta > 0 ? `${metaHc.percentual.toFixed(0)}% da meta de ${exibirValor(moeda(metaHc.meta))}` : 'Meta sem base suficiente'}
-            progresso={metaHc.meta > 0 ? metaHc.percentual : undefined}
-            href="#detalhes-meta-hc"
-          />
-          <IndicadorFoco
-            titulo="Resultado após retiradas"
-            valor={exibirValor(moeda(financeiroResumo.resultadoAposRetiradasMes))}
-            valorTom={financeiroResumo.resultadoAposRetiradasMes >= 0 ? 'sucesso' : 'perigo'}
-            detalhe={`Antes das retiradas: ${exibirValor(moeda(financeiroResumo.lucroOperacionalMes))}`}
-            dica={ocultarValores ? undefined : `Profit bruto ${moeda(financeiroResumo.profitBrutoProcessosMes)} − saídas da HC ${moeda(financeiroResumo.despesasEemprestimosPagosMes)} − retiradas ${moeda(financeiroResumo.retiradasTotalMes)} (Marcos ${moeda(financeiroResumo.retiradasMarcosMes)}, Hérica ${moeda(financeiroResumo.retiradasHericaMes)})`}
-            href="/admin/financeiro?aba=EXTRATO"
-          />
-          <IndicadorFoco
-            titulo="DHL/FedEx a pagar"
-            valor={exibirValor(moeda(faturasResumo.totalAbertas))}
-            detalhe={`Hoje ${exibirValor(moeda(faturasResumo.totalHoje))} · amanhã ${exibirValor(moeda(faturasResumo.totalAmanha))}`}
-            tom={faturasResumo.vencidas.length > 0 || faturasResumo.hojeVencem.length > 0 ? 'perigo' : faturasResumo.amanhaVencem.length > 0 ? 'alerta' : 'neutro'}
-            onClick={() => setModalFaturas(true)}
-          />
+        <section className={painelExec+' mb-3 flex flex-wrap items-end justify-between gap-3'}>
+          <div><p className="text-xs font-black uppercase tracking-widest text-sky-400">Comparativo de desempenho</p><p className="mt-1 text-xs text-slate-400">Selecione dois períodos • dados reais do financeiro</p></div>
+          <div className="flex flex-wrap items-end gap-2 text-xs">
+            <label className="font-bold text-slate-300">Período base<input type="month" min="2022-01" max={mesHojeExec} value={mesBaseComparacao} onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=mesHojeExec)setMesBaseComparacao(e.target.value)}} className="mt-1 block rounded-lg border border-blue-800 bg-slate-950 p-2 text-white"/></label>
+            <button type="button" className="rounded-lg border border-blue-800 p-2 font-bold" onClick={()=>{setMesBaseComparacao(mesComparado);setMesComparado(mesBaseComparacao)}} aria-label="Inverter períodos">⇄</button>
+            <label className="font-bold text-slate-300">Comparar com<input type="month" min="2022-01" max={mesHojeExec} value={mesComparado} onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=mesHojeExec)setMesComparado(e.target.value)}} className="mt-1 block rounded-lg border border-blue-800 bg-slate-950 p-2 text-white"/></label>
+            <button type="button" className="rounded-lg bg-blue-600 px-3 py-2 font-bold" onClick={()=>{setMesComparado(mesHojeExec);setMesBaseComparacao(deslocarMesExec(mesHojeExec,-12));setModoComparacao('MES')}}>Mês atual</button>
+            {([['MES','Mês'],['YTD','Acumulado ano'],['6M','6 meses'],['12M','12 meses']] as const).map(([v,t])=><button key={v} type="button" onClick={()=>setModoComparacao(v)} className={'rounded-lg border px-3 py-2 font-bold '+(modoComparacao===v?'border-sky-500 bg-blue-700':'border-blue-900 bg-slate-900')}>{t}</button>)}
+            <button type="button" onClick={()=>window.print()} className="rounded-lg border border-blue-800 px-3 py-2 font-bold">Imprimir / PDF</button>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-300"><input type="checkbox" checked={diasEquivalentes} onChange={e=>setDiasEquivalentes(e.target.checked)}/> Comparar até o mesmo dia quando um período é o mês atual</label>
+          <p className="w-full text-xs text-slate-400">Base: {dataLabelExec(inicioExec(mesBaseComparacao))} a {dataLabelExec(fimExec(mesBaseComparacao))} • Comparado: {dataLabelExec(inicioExec(mesComparado))} a {dataLabelExec(fimExec(mesComparado))}. Indicadores pelo dia do recebimento/pagamento; custos faltantes não entram no profit.</p>
         </section>
-
+        <section className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
+          {indicadoresExec.map(k=><div key={k.nome} className={painelExec}><div className="flex items-center gap-2"><span className="rounded-lg bg-blue-950 px-2 py-1 text-xl font-black text-cyan-400">{k.icon}</span><span className="text-xs font-bold text-slate-300">{k.nome}</span></div><p className="mt-2 break-words text-xl font-black tracking-tight text-white">{k.fmt(k.b)}</p><p className={'mt-1 text-xs font-bold '+(k.b>=k.a?'text-emerald-400':'text-red-400')}>{exDelta(k.a,k.b,'pontos' in k?k.pontos:false)} <span className="font-normal text-slate-400">vs base</span></p></div>)}
+        </section>
+        <section className="mb-3 grid gap-3 xl:grid-cols-[1.25fr_1.2fr_1fr]">
+          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">▤</span> Comparativo do período</h2><div className="overflow-x-auto"><table className="w-full text-left text-[11px]"><thead className="bg-blue-950/70 text-slate-300"><tr><th className="p-2">Indicador</th><th className="p-2 text-right">Base</th><th className="p-2 text-right">Comparado</th><th className="p-2 text-right">Variação</th></tr></thead><tbody>{linhasComparacaoExec.map(k=><tr key={k.nome} className="border-b border-slate-800"><td className="py-2 pr-1">{k.nome}</td><td className="whitespace-nowrap text-right">{k.fmt(k.a)}</td><td className="whitespace-nowrap pl-2 text-right font-bold">{k.fmt(k.b)}</td><td className={'whitespace-nowrap pl-2 text-right font-bold '+(('inverter' in k&&k.inverter?k.b<=k.a:k.b>=k.a)?'text-emerald-400':'text-red-400')}>{exDelta(k.a,k.b,'pontos' in k?k.pontos:false)}</td></tr>)}</tbody></table></div>{(ex.semCusto>0||baseEx.semCusto>0)&&<p className="mt-2 text-xs text-amber-300">Sem custo lançado: {baseEx.semCusto} na base · {ex.semCusto} no comparado. Profit parcial.</p>}{(!ex.processos||!baseEx.processos)&&<p className="mt-2 text-xs text-amber-300">Um período não possui recebimentos registrados; confirme a cobertura histórica.</p>}</div>
+          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">▥</span> Evolução mensal — Receita x Profit</h2><p className="mb-2 text-xs"><span className="text-sky-400">● Receita </span><span className="text-emerald-400">● Profit </span><span className="text-purple-400">● Resultado</span></p>{renderGraficoExec()}<p className="text-xs text-slate-400">Último mês até a data de corte selecionada.</p></div>
+          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">◉</span> Composição dos recebimentos</h2>
+            {ocultarValores?<p className="py-8 text-center text-slate-400">Valores ocultos</p>:ex.recebido>0&&ex.profit>=0&&ex.custos>=0&&ex.pendente>=0?<div className="mx-auto mb-3 flex h-32 w-32 items-center justify-center rounded-full" style={{background:'conic-gradient(#10b981 0 '+(ex.profit/ex.recebido*100)+'%, #2563eb '+(ex.profit/ex.recebido*100)+'% '+((ex.profit+ex.custos)/ex.recebido*100)+'%, #f59e0b 0)'}}><div className="flex h-24 w-24 flex-col items-center justify-center rounded-full bg-[#071225] text-center"><strong className="text-[10px]">{exMoney(ex.recebido)}</strong><span className="text-[10px] text-slate-400">Receita</span></div></div>:<p className="mb-3 text-xs text-slate-400">Composição disponível na tabela abaixo.</p>}
+            {linhaExec('Profit bruto apurado',exMoney(ex.profit),'text-emerald-400')}{linhaExec('Custos diretos apurados',exMoney(ex.custos),'text-sky-400')}{linhaExec('Recebido sem custo',exMoney(ex.pendente),'text-amber-300')}{linhaExec('Despesas e empréstimos',exMoney(ex.despesas))}{linhaExec('Retiradas',exMoney(ex.retiradas),'text-purple-400')}{linhaExec('Resultado após retiradas',exMoney(ex.resultado),ex.resultado>=0?'text-emerald-400':'text-red-400')}
+          </div>
+        </section>
+        <section className="mb-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className={painelExec}><h2 className={tituloExec}>▣ Fluxo de caixa · hoje</h2>{linhaExec('Saldo bancário cadastrado',bancosOkExec?exMoney(saldoExec):'Não informado')}{linhaExec('Recebíveis registrados',exMoney(financeiroResumo.aReceber),'text-sky-400')}{linhaExec('Compromissos conhecidos',exMoney(obrExec),'text-red-400')}<div className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3"><p className="text-xs text-slate-300">Caixa após DHL/FedEx e terceiros</p><p className={'text-xl font-black '+(saldoAposExec>=0?'text-emerald-400':'text-red-400')}>{bancosOkExec&&!faturasOutrasExec?exMoney(saldoAposExec):'A conferir'}</p><p className="mt-1 text-xs text-slate-400">Com recebíveis: {bancosOkExec&&!faturasOutrasExec?exMoney(saldoProjetadoExec):'A conferir'} (condicional)</p></div><p className="mt-2 text-[11px] text-amber-300">Não desconta outras despesas, reservas e custos faltantes. Recebíveis podem já estar no banco.</p><a href="/admin/financeiro?aba=recuperacao" className="mt-2 inline-block text-xs font-bold text-sky-400">Recuperação de Caixa →</a></div>
+          <div className={painelExec}><h2 className={tituloExec}>▥ Saldos por banco</h2>{bancosExecutivo===null?<p className="text-xs text-amber-300">Não foi possível consultar saldos.</p>:!bancosExecutivo.length?<p className="text-xs text-slate-400">Cadastre os saldos em Caixa & Fundo.</p>:bancosExecutivo.map(item=><div key={item.id}>{linhaExec(String(item.banco||'Banco')+' · '+String(item.nome_conta||''),exMoney(Number(item.saldo_atual||0)))}<p className="text-[10px] text-slate-400">Referência: {dataBR(item.data_referencia)}</p></div>)}<div className="mt-2 rounded-lg bg-blue-950 p-2">{linhaExec('Total em bancos',bancosOkExec?exMoney(saldoExec):'Não informado')}</div><a href="/admin/financeiro" className="mt-2 inline-block text-xs font-bold text-sky-400">Atualizar em Caixa & Fundo →</a></div>
+          <div className={painelExec}><h2 className={tituloExec}>☷ Compromissos e recebíveis</h2>{linhaExec('DHL/FedEx pendentes em BRL',exMoney(pagarExec),'text-red-400')}{linhaExec('Terceiros a pagar',exMoney(terceirosExec),'text-red-400')}{linhaExec('Total conhecido',exMoney(obrExec),'text-red-400')}{linhaExec('Clientes a receber (total)',exMoney(financeiroResumo.aReceber),'text-emerald-400')}{linhaExec('Dos quais vencidos',exMoney(financeiroResumo.vencido),'text-amber-300')}{linhaExec('Faturas vencendo em 7 dias',String(faturasResumo.proximas.length))}{faturasOutrasExec>0&&<p className="mt-2 text-xs text-amber-300">{faturasOutrasExec} fatura(s) em outra moeda excluídas do total.</p>}<button type="button" onClick={()=>setModalFaturas(true)} className="mt-2 text-xs font-bold text-sky-400">Conferir faturas →</button></div>
+          <div className={painelExec}><h2 className={tituloExec}>⚙ Status operacional · agora</h2>{statusOperacionais.lista.map(item=><a key={item.nome} href={'/admin/embarques?origem=dashboard&status='+ (STATUS_EMBARQUE_URL[item.nome]||'')}>{linhaExec(item.nome,String(item.total),item.nome==='Fiscalização'?'text-amber-300':'text-slate-100')}</a>)}{linhaExec('Total de embarques cadastrados',String(embarques.length))}<a href="/admin/embarques" className="mt-2 inline-block text-xs font-bold text-sky-400">Ver embarques →</a></div>
+        </section>
+        <section className="mb-3 grid gap-3 xl:grid-cols-[1.5fr_1fr]">
+          <div className={painelExec}><h2 className={tituloExec}>▥ Resultado acumulado por ano</h2><p className="mb-2 text-xs"><span className="text-sky-400">● {mesBaseComparacao.slice(0,4)} </span><span className="text-emerald-400">● {mesComparado.slice(0,4)}</span></p>{renderGraficoExec(true)}<div className="mt-2 grid grid-cols-2 gap-2">{linhaExec('Acumulado base',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.base||0),'text-sky-400')}{linhaExec('Acumulado comparado',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.atual||0),'text-emerald-400')}</div><p className="text-xs text-slate-400">Janeiro até o menor mês selecionado; corte equivalente no mês atual quando marcado.</p></div>
+          <div className={painelExec}><h2 className={tituloExec}>★ Top clientes do período comparado</h2>{ocultarValores?<p className="text-xs text-slate-400">Valores ocultos</p>:comparativoExec.clientes.map((item,i)=><div key={item.nome} className="flex items-center justify-between gap-2 border-b border-slate-800 py-3 text-xs"><span className="min-w-0 truncate font-bold">{i+1}. {item.nome}</span><strong className="whitespace-nowrap">{exMoney(item.valor)}</strong><span className="text-slate-400">{ex.recebido>0?exPct(item.valor/ex.recebido*100):'—'}</span></div>)}{!comparativoExec.clientes.length&&<p className="text-xs text-slate-400">Nenhum recebimento registrado.</p>}<a href="/admin/clientes/performance" className="mt-3 inline-block text-xs font-bold text-sky-400">Ver análise de clientes →</a></div>
+        </section>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-900 bg-[#071225] px-4 py-3 text-xs"><span>Conciliação bancária: <strong className="text-amber-300">{pendenciasBancoExecutivo===null?'Não consultada':pendenciasBancoExecutivo+' movimentos a conciliar'}</strong></span><span>Meta de profit do mês atual: {ocultarValores?'•••':metaHc.percentual.toFixed(0)+'%'} · {exibirValor(moeda(metaHc.meta))}</span><a href="/admin/financeiro" className="font-bold text-sky-400">Conferir financeiro →</a></div>
         <section className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-[#071225] p-4 xl:col-span-2">
+          <div className="rounded-xl border border-blue-900/80 bg-[#071225] p-4 xl:col-span-2">
             <div className="mb-2 flex items-center justify-between gap-3">
               <h2 className="text-base font-black">Precisa de ação hoje</h2>
               <span className="text-xs font-bold text-slate-400">
@@ -1703,7 +1797,7 @@ export default function DashboardPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-[#071225] p-4">
+          <div className="rounded-xl border border-blue-900/80 bg-[#071225] p-4">
             <div className="mb-2 flex items-center justify-between gap-3">
               <h2 className="text-base font-black">Operação agora</h2>
               <a href="/admin/embarques" className="text-xs font-bold text-blue-400 hover:text-blue-300">Embarques</a>
@@ -1747,36 +1841,6 @@ export default function DashboardPage() {
                 </>
               )}
             </div>
-          </div>
-        </section>
-
-        <section className="mb-4 rounded-xl border border-slate-800 bg-[#071225] p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-black">Receita x profit · últimos 6 meses</h2>
-            <div className="flex items-center gap-4 text-xs font-bold text-slate-400">
-              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-blue-500" /> Receita</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Profit</span>
-              <a href="/admin/financeiro?aba=RESULTADO" className="text-blue-400 hover:text-blue-300">Ver resultado</a>
-            </div>
-          </div>
-          <div className="grid grid-cols-6 gap-3">
-            {graficoFinanceiro.linhas.map((item) => (
-              <div
-                key={item.mes}
-                className="flex flex-col items-center"
-                title={ocultarValores ? item.label : `${item.label}: receita ${moeda(item.recebido)} · profit ${moeda(item.profit)}`}
-              >
-                <div className="flex h-24 w-full items-end justify-center gap-1">
-                  <div className="w-1/3 max-w-6 rounded-t bg-blue-500" style={{ height: `${Math.max(2, Math.min((item.recebido / graficoFinanceiro.maior) * 100, 100))}%` }} />
-                  <div
-                    className={`w-1/3 max-w-6 rounded-t ${item.profit >= 0 ? 'bg-emerald-500' : 'bg-red-500'}`}
-                    style={{ height: `${Math.max(2, Math.min((Math.abs(item.profit) / graficoFinanceiro.maior) * 100, 100))}%` }}
-                  />
-                </div>
-                <p className="mt-1 text-xs font-bold text-slate-300">{item.label}</p>
-                <p className="text-[11px] text-slate-500">{exibirValor(moeda(item.recebido))}</p>
-              </div>
-            ))}
           </div>
         </section>
 
