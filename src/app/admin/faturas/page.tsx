@@ -248,6 +248,8 @@ export default function FaturasPage() {
   const [embarques, setEmbarques] = useState<Embarque[]>([])
   const [faturas, setFaturas] = useState<Fatura[]>([])
   const [arquivosFaturas, setArquivosFaturas] = useState<FaturaArquivo[]>([])
+  // HC_AVISO_IMPOSTO_EMBARQUE_V1: AWBs que aparecem em fatura de IMPOSTOS da DHL/FedEx (tipo gravado na importação do PDF).
+  const [impostosTransportadoraPorAwb, setImpostosTransportadoraPorAwb] = useState<Map<string, { numero: string; transportadora: string; valor: number }[]>>(new Map())
   const [financeiros, setFinanceiros] = useState<FinanceiroProcesso[]>([])
   const [documentosPorEmbarque, setDocumentosPorEmbarque] = useState<Record<string, DocumentoEmbarque[]>>({})
   const [pacoteAbertoId, setPacoteAbertoId] = useState<string | null>(null)
@@ -396,6 +398,51 @@ export default function FaturasPage() {
 
   useEffect(() => {
     carregar()
+  }, [])
+
+  useEffect(() => {
+    let ativo = true
+    ;(async () => {
+      try {
+        const itens: any[] = []
+        for (let inicio = 0; ; inicio += 1000) {
+          const { data, error } = await supabase
+            .from('faturas_transportadoras_itens')
+            .select('awb, valor_compra, fatura_transportadora_id, status_lancamento')
+            .eq('tipo_lancamento', 'IMPOSTOS')
+            .range(inicio, inicio + 999)
+          if (error) throw error
+          itens.push(...(data || []))
+          if (!data || data.length < 1000) break
+        }
+        const validos = itens.filter((i) => !String(i.status_lancamento || '').toUpperCase().includes('CANCEL'))
+        const ids = Array.from(new Set(validos.map((i) => i.fatura_transportadora_id).filter(Boolean)))
+        const faturasTransp: any[] = []
+        for (let i = 0; i < ids.length; i += 150) {
+          const { data } = await supabase
+            .from('faturas_transportadoras')
+            .select('id, numero_fatura, transportadora')
+            .in('id', ids.slice(i, i + 150))
+          faturasTransp.push(...(data || []))
+        }
+        const porId = new Map(faturasTransp.map((ft) => [ft.id, ft]))
+        const mapa = new Map<string, { numero: string; transportadora: string; valor: number }[]>()
+        validos.forEach((i) => {
+          const awb = String(i.awb || '').replace(/\D/g, '')
+          if (!awb) return
+          const ft = porId.get(i.fatura_transportadora_id)
+          const lista = mapa.get(awb) || []
+          lista.push({ numero: ft?.numero_fatura || '-', transportadora: ft?.transportadora || '', valor: Number(i.valor_compra || 0) })
+          mapa.set(awb, lista)
+        })
+        if (ativo) setImpostosTransportadoraPorAwb(mapa)
+      } catch (error) {
+        console.error('Não foi possível carregar as faturas de impostos das transportadoras:', error)
+      }
+    })()
+    return () => {
+      ativo = false
+    }
   }, [])
 
   // HC_COMPROVANTES_PAINEL_V1: atualiza apenas os campos de comprovante/recibo
@@ -1104,6 +1151,27 @@ export default function FaturasPage() {
       cliente_faturamento_id: clienteSelecionado?.id || null,
       codigo_hc: base?.codigo_hc || null,
     }
+  }
+
+  // HC_AVISO_IMPOSTO_EMBARQUE_V1: confere se o cliente já foi cobrado dos impostos que a transportadora faturou.
+  function situacaoImpostoEmbarque(embarque: any) {
+    const awb = String(embarque?.awb || '').replace(/\D/g, '')
+    const impostos = awb ? impostosTransportadoraPorAwb.get(awb) || [] : []
+    if (!impostos.length) return null
+    const regexImposto = /IMPOST|TRIBUT|ICMS|DUTIES|TAXES|\bII\b|\bIPI\b/i
+    const lancado = faturas.some((f: any) => {
+      if (f.embarque_id !== embarque.id) return false
+      if (f.fatura_complementar === true) return true
+      if (String(f.tipo_fatura || '').toUpperCase().includes('IMPOSTOS')) return true
+      if (Number(f.valor_impostos || 0) > 0) return true
+      let itens: any[] = []
+      if (Array.isArray(f.itens_fatura)) itens = f.itens_fatura
+      else if (typeof f.itens_fatura === 'string') {
+        try { const p = JSON.parse(f.itens_fatura); itens = Array.isArray(p) ? p : [] } catch {}
+      }
+      return itens.some((it: any) => regexImposto.test(String(it?.descricao || '')) && Number(it?.valor_brl || it?.valor_original || it?.valor || 0) > 0)
+    })
+    return { impostos, lancado, total: impostos.reduce((acc, i) => acc + i.valor, 0) }
   }
 
   function normalizarAwb(valor?: any) {
@@ -11287,6 +11355,22 @@ function conferirDocumentoManualHC(
                         <p className={'text-xs ' + (fatura?.visivel_cliente ? 'text-green-400' : 'text-slate-500')}>
                           {fatura?.visivel_cliente ? 'Visível ao cliente' : 'Oculta do cliente'}
                         </p>
+                        {(() => {
+                          const imp = situacaoImpostoEmbarque(embarque)
+                          if (!imp) return null
+                          const faturasImp = imp.impostos.map((i) => (i.transportadora ? i.transportadora + ' ' : '') + i.numero).join(', ')
+                          return (
+                            <div
+                              className={'mt-2 max-w-[220px] rounded-lg border px-2 py-1 text-[11px] font-bold ' + (imp.lancado ? 'border-green-600 bg-green-500/10 text-green-300' : 'border-red-500 bg-red-500/15 text-red-300')}
+                              title={'Fatura(s) de impostos da transportadora: ' + faturasImp}
+                            >
+                              {imp.lancado ? '✓ Possui fatura de impostos — já cobrada do cliente' : '⚠ Possui fatura de impostos — NÃO lançada para o cliente'}
+                              <div className="mt-0.5 font-normal text-slate-300">
+                                {faturasImp} • {imp.total.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                              </div>
+                            </div>
+                          )
+                        })()}
                       </td>
 
                       <td className="min-w-[210px]">

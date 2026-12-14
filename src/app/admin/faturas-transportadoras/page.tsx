@@ -41,6 +41,7 @@ type ItemFaturaConciliacao = {
   financeiro_embarque_id: string | null
   status_lancamento?: string | null
   observacao?: string | null
+  tipo_lancamento?: string | null
 }
 
 type ProcessoFinanceiroConciliacao = {
@@ -463,7 +464,7 @@ export default function FaturasTransportadorasPage() {
     for (let inicio = 0; ; inicio += tamanhoPagina) {
       const { data, error } = await supabase
         .from('faturas_transportadoras_itens')
-        .select('id, fatura_transportadora_id, awb, valor_compra, financeiro_embarque_id, status_lancamento, observacao')
+        .select('id, fatura_transportadora_id, awb, valor_compra, financeiro_embarque_id, status_lancamento, observacao, tipo_lancamento')
         .range(inicio, inicio + tamanhoPagina - 1)
 
       if (error) throw new Error('Erro ao carregar AWBs das faturas: ' + error.message)
@@ -2050,6 +2051,14 @@ export default function FaturasTransportadorasPage() {
     return mapa
   }, [itensConciliacao])
 
+  // HC_TIPO_FATURA_IMPOSTO_FRETE_V1: usa o tipo que a importação do PDF já grava nos itens (IMPOSTOS x COMPRA).
+  function tipoFaturaTransportadora(fatura: FaturaTransportadora): 'IMPOSTO' | 'FRETE' {
+    const itens = itensPorFatura.get(fatura.id) || []
+    if (itens.some((i) => String(i.tipo_lancamento || '').toUpperCase() === 'IMPOSTOS')) return 'IMPOSTO'
+    if (!itens.length && /impostos/i.test(String(fatura.observacoes || ''))) return 'IMPOSTO'
+    return 'FRETE'
+  }
+
   const financeirosPorId = useMemo(() => {
     return new Map(financeirosConciliacao.map((item) => [item.id, item]))
   }, [financeirosConciliacao])
@@ -3255,6 +3264,11 @@ export default function FaturasTransportadorasPage() {
 
                       <td>
                         <strong className="text-blue-400">{item.numero_fatura || '-'}</strong>
+                        {tipoFaturaTransportadora(item) === 'IMPOSTO' ? (
+                          <span className="ml-2 rounded-full border border-fuchsia-500 bg-fuchsia-500/15 px-2 py-0.5 text-[10px] font-black text-fuchsia-300" title="Fatura de impostos/taxas">IMPOSTO</span>
+                        ) : (
+                          <span className="ml-2 rounded-full border border-sky-600 bg-sky-500/10 px-2 py-0.5 text-[10px] font-black text-sky-300" title="Fatura de frete">FRETE</span>
+                        )}
                         {item.status_recebimento_fatura ? (
                           <p className="text-slate-500 text-xs mt-1 max-w-[240px] truncate">
                             {item.status_recebimento_fatura}
