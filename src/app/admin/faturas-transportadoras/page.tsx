@@ -51,6 +51,14 @@ type ProcessoFinanceiroConciliacao = {
   recebimento: string | null
 }
 
+type EmbarqueSemFinanceiro = {
+  id: string
+  status: string | null
+  arquivado: boolean
+  clientes: string[]
+  faturas: { numero: string | null; status: string | null }[]
+}
+
 type StatusConciliacao =
   | 'SEM_CONCILIACAO'
   | 'AGUARDANDO_RECEBIMENTO'
@@ -2060,6 +2068,84 @@ export default function FaturasTransportadorasPage() {
     return mapa
   }, [financeirosConciliacao])
 
+  // HC_NAO_LOCALIZADO_EMBARQUE_V1: AWB sem lançamento no Financeiro pode ter processo em Embarques.
+  // Busca o embarque, o cliente vinculado e as faturas do cliente para mostrar na conciliação.
+  const [embarquesSemFinanceiro, setEmbarquesSemFinanceiro] = useState<Map<string, EmbarqueSemFinanceiro>>(new Map())
+
+  useEffect(() => {
+    const awbs = Array.from(new Set(
+      itensConciliacao
+        .filter((item) => !item.financeiro_embarque_id && !itemCanceladoNaFatura(item))
+        .map((item) => normalizarAwb(item.awb))
+        .filter((awb) => awb && !financeirosPorAwb.has(awb))
+    ))
+    if (!awbs.length) {
+      setEmbarquesSemFinanceiro(new Map())
+      return
+    }
+
+    let ativo = true
+    ;(async () => {
+      try {
+        const embarques: any[] = []
+        for (let i = 0; i < awbs.length; i += 150) {
+          const { data, error } = await supabase
+            .from('embarques')
+            .select('id, awb, status_operacional, arquivado_admin, criado_em')
+            .in('awb', awbs.slice(i, i + 150))
+          if (error) throw error
+          embarques.push(...(data || []))
+        }
+        const ids = embarques.map((e) => e.id)
+        const vinculos: any[] = []
+        const faturasCli: any[] = []
+        for (let i = 0; i < ids.length; i += 150) {
+          const lote = ids.slice(i, i + 150)
+          const [v, f] = await Promise.all([
+            supabase.from('embarque_clientes').select('embarque_id, cliente_id').in('embarque_id', lote),
+            supabase.from('faturas').select('id, embarque_id, numero_fatura, status_pagamento').in('embarque_id', lote),
+          ])
+          vinculos.push(...(v.data || []))
+          faturasCli.push(...(f.data || []))
+        }
+        const clienteIds = Array.from(new Set(vinculos.map((v) => v.cliente_id).filter(Boolean)))
+        const perfis: any[] = []
+        for (let i = 0; i < clienteIds.length; i += 150) {
+          const { data } = await supabase.from('perfis').select('*').in('id', clienteIds.slice(i, i + 150))
+          perfis.push(...(data || []))
+        }
+        const nomePerfil = new Map(perfis.map((p) => [String(p.id), String(p.nome_empresa || p.empresa || p.nome || p.email || '')]))
+
+        const mapa = new Map<string, EmbarqueSemFinanceiro>()
+        embarques
+          .sort((a, b) => String(b.criado_em || '').localeCompare(String(a.criado_em || '')))
+          .forEach((e) => {
+            const awb = normalizarAwb(e.awb)
+            if (!awb || mapa.has(awb)) return
+            mapa.set(awb, {
+              id: e.id,
+              status: e.status_operacional || null,
+              arquivado: !!e.arquivado_admin,
+              clientes: vinculos
+                .filter((v) => v.embarque_id === e.id)
+                .map((v) => nomePerfil.get(String(v.cliente_id)) || '')
+                .filter(Boolean),
+              faturas: faturasCli
+                .filter((f) => f.embarque_id === e.id)
+                .map((f) => ({ numero: f.numero_fatura || null, status: f.status_pagamento || null })),
+            })
+          })
+        if (ativo) setEmbarquesSemFinanceiro(mapa)
+      } catch (error) {
+        console.error('Não foi possível buscar embarques dos AWBs não localizados:', error)
+      }
+    })()
+
+    return () => {
+      ativo = false
+    }
+  }, [itensConciliacao, financeirosPorAwb])
+
   // HC_AWB_CANCELADO_FATURA_V1: AWB cancelado na fatura não entra na conciliação.
   async function cancelarAwbNaFatura(item: ItemFaturaConciliacao) {
     if (item.financeiro_embarque_id) {
@@ -3345,7 +3431,26 @@ export default function FaturasTransportadorasPage() {
                                     {conciliacao.itens.map(({ item: itemFatura, processo, recebido }) => (
                                       <tr key={itemFatura.id} className={'border-t border-blue-900/70 ' + (awbBusca && normalizarAwb(itemFatura.awb).includes(awbBusca) ? 'bg-yellow-500/15 outline outline-1 outline-yellow-500' : '')}>
                                         <td className="px-3 py-3 font-black text-blue-300">{itemFatura.awb || '-'}</td>
-                                        <td className="px-3 py-3">{processo?.cliente || (processo ? '-' : 'Não localizado')}</td>
+                                        <td className="px-3 py-3">
+                                          {processo ? (processo.cliente || '-') : (() => {
+                                            const emb = embarquesSemFinanceiro.get(normalizarAwb(itemFatura.awb))
+                                            if (!emb) return 'Não localizado'
+                                            return (
+                                              <div className="space-y-1">
+                                                <div className="font-bold text-slate-100">{emb.clientes.join(', ') || 'Processo sem cliente vinculado'}</div>
+                                                <div className="text-[11px] text-slate-400">
+                                                  Processo em Embarques • {emb.status || 'sem status'}{emb.arquivado ? ' • arquivado' : ''}
+                                                </div>
+                                                <div className={'text-[11px] font-bold ' + (emb.faturas.length ? 'text-green-300' : 'text-amber-300')}>
+                                                  {emb.faturas.length
+                                                    ? 'Fatura cliente: ' + emb.faturas.map((f) => (f.numero || 's/nº') + (f.status ? ' (' + f.status + ')' : '')).join(', ') + ' — sem lançamento no Financeiro'
+                                                    : 'Ainda não faturado ao cliente'}
+                                                </div>
+                                                <Link href={'/admin/embarques/' + emb.id} className="text-[11px] font-bold text-blue-300 underline">Abrir processo</Link>
+                                              </div>
+                                            )
+                                          })()}
+                                        </td>
                                         <td className="px-3 py-3 text-right">{moeda(itemFatura.valor_compra)}</td>
                                         <td className="px-3 py-3 text-right">{processo ? moeda(processo.valor_cobranca) : '-'}</td>
                                         <td className="px-3 py-3">{processo ? dataBR(processo.recebimento) : '-'}</td>
@@ -3359,7 +3464,13 @@ export default function FaturasTransportadorasPage() {
                                             </span>
                                           ) : !processo ? (
                                             <span className="inline-flex flex-wrap items-center gap-2">
-                                              <span className="rounded-full border border-red-500 bg-red-500/15 px-2 py-1 font-black text-red-300">NÃO LOCALIZADO</span>
+                                              {embarquesSemFinanceiro.has(normalizarAwb(itemFatura.awb)) ? (
+                                                <span className="rounded-full border border-amber-500 bg-amber-500/15 px-2 py-1 font-black text-amber-300" title="O processo existe em Embarques, mas ainda não tem lançamento no Financeiro">
+                                                  {embarquesSemFinanceiro.get(normalizarAwb(itemFatura.awb))!.faturas.length ? 'FATURADO • SEM FINANCEIRO' : 'SEM FATURAMENTO'}
+                                                </span>
+                                              ) : (
+                                                <span className="rounded-full border border-red-500 bg-red-500/15 px-2 py-1 font-black text-red-300">NÃO LOCALIZADO</span>
+                                              )}
                                               {!itemFatura.financeiro_embarque_id && (
                                                 <button
                                                   type="button"
