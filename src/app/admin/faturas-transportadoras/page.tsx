@@ -2525,7 +2525,7 @@ export default function FaturasTransportadorasPage() {
       vencidas: { qtd: vencidas.length, saldo: somarSaldo(vencidas) },
       abertas: { qtd: abertas.length, saldo: somarSaldo(abertas) },
       arquivadas: { qtd: arquivadas.length, saldo: somarSaldo(arquivadas) },
-      prontasPagar: { qtd: prontasPagar.length },
+      prontasPagar: { qtd: prontasPagar.length, saldo: somarSaldo(prontasPagar) },
       pagasPendentes: {
         qtd: pagasPendentes.length,
         processos: pagasPendentes.reduce((acc, item) => {
@@ -2633,7 +2633,7 @@ export default function FaturasTransportadorasPage() {
         <KpiCard titulo="Vencendo hoje" valor={totais.vencendoHoje.qtd} detalhe={`Saldo ${moeda(totais.vencendoHoje.saldo)}`} icone="📅" onClick={() => filtroRapido('VENCENDO_HOJE')} />
         <KpiCard titulo="Vencidas" valor={totais.vencidas.qtd} detalhe={`Saldo ${moeda(totais.vencidas.saldo)}`} icone="🚨" onClick={() => filtroRapido('VENCIDAS')} />
         <KpiCard titulo="Em aberto" valor={totais.abertas.qtd} detalhe={`Saldo ${moeda(totais.abertas.saldo)}`} icone="⏳" onClick={() => filtroRapido('ABERTAS')} />
-        <KpiCard titulo="Prontas para pagar" valor={totais.prontasPagar.qtd} detalhe="Todos os AWBs recebidos" icone="✅" onClick={() => filtroRapido('PRONTAS_PAGAR')} />
+        <KpiCard titulo="Prontas para pagar" valor={totais.prontasPagar.qtd} detalhe={`Saldo ${moeda(totais.prontasPagar.saldo)} • AWBs recebidos`} icone="✅" onClick={() => filtroRapido('PRONTAS_PAGAR')} />
         <KpiCard titulo="Pagas c/ pendência" valor={totais.pagasPendentes.qtd} detalhe={`${totais.pagasPendentes.processos} processo(s) • ${moeda(totais.pagasPendentes.valorPendente)}`} icone="⚠️" onClick={() => filtroRapido('PAGAS_PENDENTES')} />
         <KpiCard titulo="Arquivadas" valor={totais.arquivadas.qtd} detalhe="Ocultas da visão principal" icone="🗄️" onClick={() => filtroRapido('ARQUIVADAS')} />
         <KpiCard titulo="Saldo ativo" valor={moeda(totais.geral.saldo)} detalhe={`${totais.geral.qtd} fatura(s)`} icone="💰" />
@@ -3054,6 +3054,53 @@ export default function FaturasTransportadorasPage() {
             </div>
           </div>
         )}
+
+        {/* HC_TOTAIS_FATURAS_FILTRADAS_V1: soma de tudo o que estiver filtrado na lista abaixo, separado por moeda. */}
+        {!loading && filtradas.length > 0 && (() => {
+          const porMoeda = new Map<string, { qtd: number; total: number; contestado: number; pago: number; saldo: number }>()
+          filtradas.forEach((item) => {
+            const m = String(item.moeda || 'BRL').toUpperCase().trim() || 'BRL'
+            const codigo = m === 'R$' || m.includes('REAL') ? 'BRL' : m
+            const atual = porMoeda.get(codigo) || { qtd: 0, total: 0, contestado: 0, pago: 0, saldo: 0 }
+            atual.qtd += 1
+            atual.total += Number(item.total || 0)
+            atual.contestado += Number(item.valor_contestado || 0)
+            atual.pago += Number(item.pago_ajustado || 0)
+            atual.saldo += Number(item.saldo || 0)
+            porMoeda.set(codigo, atual)
+          })
+          const moedaSegura = (valor: number, codigo: string) => {
+            try { return moeda(valor, codigo) } catch { return codigo + ' ' + valor.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }
+          }
+          return (
+            <div className="mb-5 space-y-2">
+              {Array.from(porMoeda.entries()).map(([codigo, soma]) => (
+                <div key={codigo} className="grid grid-cols-2 gap-3 rounded-2xl border border-blue-700 bg-blue-950/40 p-4 md:grid-cols-5">
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wide text-blue-300">Filtradas{porMoeda.size > 1 ? ' • ' + codigo : ''}</p>
+                    <p className="mt-1 text-xl font-black">{soma.qtd} fatura(s)</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wide text-slate-400">Total</p>
+                    <p className="mt-1 text-xl font-black">{moedaSegura(soma.total, codigo)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wide text-purple-300">Contestado</p>
+                    <p className="mt-1 text-xl font-black text-purple-200">{moedaSegura(soma.contestado, codigo)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wide text-green-300">Pago / ajustado</p>
+                    <p className="mt-1 text-xl font-black text-green-300">{moedaSegura(soma.pago, codigo)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs font-black uppercase tracking-wide text-amber-300">Saldo a pagar</p>
+                    <p className="mt-1 text-2xl font-black text-amber-300">{moedaSegura(soma.saldo, codigo)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )
+        })()}
 
         {loading ? (
           <div className="border border-blue-900 bg-[#020817] rounded-2xl p-6 text-slate-400">
