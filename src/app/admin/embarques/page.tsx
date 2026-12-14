@@ -2261,6 +2261,12 @@ export default function EmbarquesPage() {
 
     if (!confirmar) return
 
+    // HC_ARQUIVAR_PRESERVA_STATUS_V1: o rastreio automático ignora arquivados. Antes de arquivar, faz uma última
+    // leitura para gravar coleta/entrega; se falhar, arquiva mesmo assim.
+    if (arquivar && String(item.status_operacional || '') !== 'Entregue') {
+      await atualizarRastreioImediato(item.id, item.awb)
+    }
+
     const {
       data: { user },
     } = await supabase.auth.getUser()
@@ -2281,8 +2287,8 @@ export default function EmbarquesPage() {
       return
     }
 
-    await supabase.from('timeline_embarques').insert({
-      embarque_id: item.id,
+    // HC_ARQUIVAR_PRESERVA_STATUS_V1: registra na timeline sem trocar o status operacional (Entregue continua Entregue).
+    await inserirTimelinePreservandoStatus(item.id, {
       status: arquivar ? 'ARQUIVADO ADMIN' : 'RESTAURADO ADMIN',
       descricao: arquivar
         ? 'Embarque arquivado no painel administrativo.'
@@ -2413,15 +2419,15 @@ export default function EmbarquesPage() {
       return
     }
 
-    const timeline = embarquesSelecionados.map((embarqueId) => ({
-      embarque_id: embarqueId,
-      status: arquivar ? 'ARQUIVADO ADMIN' : 'RESTAURADO ADMIN',
-      descricao: arquivar
-        ? 'Embarque arquivado em lote no painel administrativo.'
-        : 'Embarque restaurado em lote no painel administrativo.',
-    }))
-
-    await supabase.from('timeline_embarques').insert(timeline)
+    // HC_ARQUIVAR_PRESERVA_STATUS_V1: um por vez, preservando o status operacional de cada embarque.
+    for (const embarqueId of embarquesSelecionados) {
+      await inserirTimelinePreservandoStatus(embarqueId, {
+        status: arquivar ? 'ARQUIVADO ADMIN' : 'RESTAURADO ADMIN',
+        descricao: arquivar
+          ? 'Embarque arquivado em lote no painel administrativo.'
+          : 'Embarque restaurado em lote no painel administrativo.',
+      })
+    }
 
     setArquivandoLote(false)
     setEmbarquesSelecionados([])
