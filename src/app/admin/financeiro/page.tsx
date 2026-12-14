@@ -990,6 +990,174 @@ export default function FinanceiroPage() {
     return normalizarBusca(vinculo?.status_lancamento).includes('CONTEST')
   }
 
+  // HC_PDF_COBRANCA_CLIENTE_V1: PDF para enviar ao cliente com as faturas em aberto/atraso do filtro atual.
+  // Mostra só cliente, AWB, fatura, emissão, vencimento, dias em atraso e o valor cobrado (sem custos/profit).
+  const [gerandoPdfCobranca, setGerandoPdfCobranca] = useState(false)
+
+  async function gerarPdfCobrancaCliente() {
+    const itens = filtrados.filter((item: any) => {
+      const st = statusCobranca(item)
+      return st === 'ATRASADO' || st === 'EM ABERTO'
+    })
+    if (!itens.length) return alert('Nenhuma fatura em aberto ou atrasada no filtro atual.')
+
+    const clientes = Array.from(new Set(itens.map((item: any) => String(item.cliente || '').trim().toUpperCase()).filter(Boolean)))
+    if (clientes.length > 1) {
+      const continuar = confirm(
+        'O filtro tem ' + clientes.length + ' clientes diferentes:\n\n' + clientes.slice(0, 8).join('\n') +
+        '\n\nO PDF é para enviar ao cliente. Gerar mesmo assim com todos?'
+      )
+      if (!continuar) return
+    }
+
+    setGerandoPdfCobranca(true)
+    try {
+      // Data de emissão: data em que a fatura do cliente foi gerada no portal.
+      const numeros = Array.from(new Set(itens.map((item: any) => String(item.fatura || '').trim()).filter(Boolean)))
+      const emissaoPorNumero = new Map<string, string>()
+      for (let i = 0; i < numeros.length; i += 150) {
+        const { data } = await supabase.from('faturas').select('numero_fatura, criado_em').in('numero_fatura', numeros.slice(i, i + 150))
+        ;(data || []).forEach((f: any) => {
+          const atual = emissaoPorNumero.get(f.numero_fatura)
+          if (!atual || String(f.criado_em) < atual) emissaoPorNumero.set(f.numero_fatura, String(f.criado_em || ''))
+        })
+      }
+
+      const hoje = dataHojeFinanceiro()
+      const dataBr = (iso: string) => (iso ? iso.slice(0, 10).split('-').reverse().join('/') : '-')
+      const diasEntre = (a: string, b: string) => Math.round((new Date(b + 'T12:00:00').getTime() - new Date(a + 'T12:00:00').getTime()) / 86400000)
+
+      const linhas = itens
+        .map((item: any) => {
+          const venc = normalizarData(item.vencimento_cobranca) || normalizarData(item.vencimento_cliente) || normalizarData(item.venc_cliente) || normalizarData(item.vencimento) || normalizarData(item.data_vencimento) || ''
+          const emissao = normalizarData(emissaoPorNumero.get(String(item.fatura || '').trim()) || '') || normalizarData(item.criado_em) || ''
+          const atraso = venc && venc < hoje ? diasEntre(venc, hoje) : 0
+          return { cliente: String(item.cliente || '-'), awb: String(item.awb || '-'), fatura: String(item.fatura || '-'), emissao, venc, atraso, valor: Number(item.valor_cobranca || 0) }
+        })
+        .sort((a, b) => (a.venc || '9999').localeCompare(b.venc || '9999'))
+
+      const jsPDFModule = await import('jspdf')
+      const JsPDF: any = (jsPDFModule as any).jsPDF || (jsPDFModule as any).default
+      const pdf = new JsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' })
+      const largura = pdf.internal.pageSize.getWidth()
+      const altura = pdf.internal.pageSize.getHeight()
+      const margem = 40
+
+      let logo: string | null = null
+      try {
+        const resp = await fetch('/HC-CONSULTORIA-TRANSPARENTE.png', { cache: 'force-cache' })
+        if (resp.ok) {
+          const blob = await resp.blob()
+          logo = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onloadend = () => resolve(String(reader.result || ''))
+            reader.onerror = reject
+            reader.readAsDataURL(blob)
+          })
+        }
+      } catch {}
+
+      const cabecalho = () => {
+        if (logo) {
+          try {
+            const props = pdf.getImageProperties(logo)
+            const h = 46
+            const w = Math.min(120, (props.width / props.height) * h)
+            pdf.addImage(logo, 'PNG', largura - margem - w, 28, w, h)
+          } catch {}
+        }
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(15)
+        pdf.setTextColor(15, 23, 42)
+        pdf.text('Extrato de faturas em aberto', margem, 48)
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(9)
+        pdf.setTextColor(71, 85, 105)
+        pdf.text('COUTO E OTERO INTERMEDIAÇÃO LTDA • CNPJ 41.456.630/0001-52', margem, 64)
+        pdf.text('Posição em ' + dataBr(hoje), margem, 77)
+      }
+
+      cabecalho()
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(11)
+      pdf.setTextColor(15, 23, 42)
+      pdf.text('Cliente: ' + (clientes.length === 1 ? itens[0].cliente : 'Diversos'), margem, 102)
+
+      const cols = clientes.length > 1
+        ? [{ t: 'Cliente', x: margem, w: 130 }, { t: 'AWB', x: 172 }, { t: 'Fatura', x: 248 }, { t: 'Emissão', x: 330 }, { t: 'Vencimento', x: 390 }, { t: 'Dias atraso', x: 458 }, { t: 'Valor', x: largura - margem, r: true }]
+        : [{ t: 'AWB', x: margem }, { t: 'Fatura', x: 130 }, { t: 'Emissão', x: 230 }, { t: 'Vencimento', x: 305 }, { t: 'Dias em atraso', x: 385 }, { t: 'Valor', x: largura - margem, r: true }]
+
+      let y = 124
+      const cabecalhoTabela = () => {
+        pdf.setFillColor(15, 23, 42)
+        pdf.rect(margem - 6, y - 13, largura - 2 * margem + 12, 20, 'F')
+        pdf.setFont('helvetica', 'bold')
+        pdf.setFontSize(8.5)
+        pdf.setTextColor(255, 255, 255)
+        cols.forEach((c: any) => pdf.text(c.t, c.x, y, c.r ? { align: 'right' } : undefined))
+        y += 20
+      }
+      cabecalhoTabela()
+
+      let total = 0
+      let totalAtraso = 0
+      linhas.forEach((l, i) => {
+        if (y > altura - 90) {
+          pdf.addPage()
+          cabecalho()
+          y = 110
+          cabecalhoTabela()
+        }
+        if (i % 2 === 0) {
+          pdf.setFillColor(241, 245, 249)
+          pdf.rect(margem - 6, y - 12, largura - 2 * margem + 12, 18, 'F')
+        }
+        pdf.setFont('helvetica', 'normal')
+        pdf.setFontSize(8.5)
+        pdf.setTextColor(15, 23, 42)
+        const valores = clientes.length > 1
+          ? [pdf.splitTextToSize(l.cliente, 125)[0], l.awb, l.fatura, dataBr(l.emissao), dataBr(l.venc), l.atraso > 0 ? String(l.atraso) : 'A vencer', moeda(l.valor)]
+          : [l.awb, l.fatura, dataBr(l.emissao), dataBr(l.venc), l.atraso > 0 ? l.atraso + (l.atraso === 1 ? ' dia' : ' dias') : 'A vencer', moeda(l.valor)]
+        valores.forEach((v, idx) => {
+          const c: any = cols[idx]
+          if (c.t.startsWith('Dias') && l.atraso > 0) pdf.setTextColor(185, 28, 28)
+          pdf.text(String(v), c.x, y, c.r ? { align: 'right' } : undefined)
+          pdf.setTextColor(15, 23, 42)
+        })
+        total += l.valor
+        if (l.atraso > 0) totalAtraso += l.valor
+        y += 18
+      })
+
+      y += 8
+      pdf.setDrawColor(148, 163, 184)
+      pdf.line(margem - 6, y - 10, largura - margem + 6, y - 10)
+      pdf.setFont('helvetica', 'bold')
+      pdf.setFontSize(10)
+      pdf.text('Total em aberto (' + linhas.length + (linhas.length === 1 ? ' fatura' : ' faturas') + ')', margem, y + 4)
+      pdf.text(moeda(total), largura - margem, y + 4, { align: 'right' })
+      if (totalAtraso > 0 && totalAtraso !== total) {
+        y += 16
+        pdf.setTextColor(185, 28, 28)
+        pdf.text('Total vencido', margem, y + 4)
+        pdf.text(moeda(totalAtraso), largura - margem, y + 4, { align: 'right' })
+        pdf.setTextColor(15, 23, 42)
+      }
+
+      pdf.setFont('helvetica', 'normal')
+      pdf.setFontSize(8.5)
+      pdf.setTextColor(100, 116, 139)
+      pdf.text('Caso algum pagamento já tenha sido realizado, por favor desconsidere e nos envie o comprovante.', margem, altura - 40)
+
+      const nomeCliente = (clientes.length === 1 ? clientes[0] : 'CLIENTES').replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+      pdf.save('Faturas-em-aberto-' + nomeCliente + '-' + hoje + '.pdf')
+    } catch (error: any) {
+      alert('Não foi possível gerar o PDF: ' + (error?.message || 'erro desconhecido'))
+    } finally {
+      setGerandoPdfCobranca(false)
+    }
+  }
+
   function statusCobranca(item: any) {
     if (processoEmContestacao(item)) return 'EM CONTESTAÇÃO'
     if (dataRecebimentoProcesso(item)) return 'PAGO'
@@ -8532,6 +8700,17 @@ export default function FinanceiroPage() {
                     {revisandoCustos ? 'Revisando custos...' : '↻ Revisar custos DHL/FedEx'}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={gerarPdfCobrancaCliente}
+                  disabled={gerandoPdfCobranca || loading}
+                  className="inline-flex w-fit rounded-xl bg-red-600 px-4 py-3 text-sm font-black text-white hover:bg-red-700 disabled:opacity-50"
+                  title="PDF para o cliente com as faturas em aberto/atrasadas do filtro (sem custos)"
+                  style={{ background: '#dc2626', color: '#fff' }}
+                >
+                  {gerandoPdfCobranca ? 'Gerando PDF...' : '📄 PDF de cobrança (cliente)'}
+                </button>
 
                 <span className="inline-flex w-fit rounded-full bg-white px-3 py-1 text-xs font-black text-blue-700 border border-blue-100">
                   {resumoFiltrado.qtd} lançamentos filtrados

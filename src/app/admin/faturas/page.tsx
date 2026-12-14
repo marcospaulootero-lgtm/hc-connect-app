@@ -3411,17 +3411,32 @@ function conferirDocumentoManualHC(
   }
 
   // HC_BANCO_RECIBO_V1
-  useEffect(() => {
-    supabase
+  // HC_CONTAS_RECIBO_APOS_SESSAO_V1: espera a sessão (RLS devolve lista vazia sem login restaurado)
+  // e tenta de novo quando o formulário de recibo é aberto com a lista vazia.
+  async function carregarContasBancariasRecibo() {
+    await supabase.auth.getSession()
+    const { data, error } = await supabase
       .from('financeiro_contas_bancarias')
       .select('id, banco, nome_conta')
       .eq('ativo', true)
       .order('banco', { ascending: true })
-      .then(({ data, error }) => {
-        if (error) console.warn('Contas bancárias indisponíveis para o recibo:', error.message)
-        setContasBancariasRecibo((data as any[]) || [])
-      })
+    if (error) console.warn('Contas bancárias indisponíveis para o recibo:', error.message)
+    setContasBancariasRecibo((data as any[]) || [])
+  }
+
+  useEffect(() => {
+    void carregarContasBancariasRecibo()
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((evento) => {
+      if (evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION' || evento === 'TOKEN_REFRESHED') void carregarContasBancariasRecibo()
+    })
+    return () => subscription.unsubscribe()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (contasBancariasRecibo.length === 0 && (reciboSelecionado || reciboAgenteSelecionado)) void carregarContasBancariasRecibo()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reciboSelecionado, reciboAgenteSelecionado])
 
   function rotuloContaRecibo(conta: any) {
     return [conta?.banco, conta?.nome_conta].filter(Boolean).join(' · ') || 'Conta sem nome'
