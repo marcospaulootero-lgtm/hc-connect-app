@@ -3599,8 +3599,8 @@ function conferirDocumentoManualHC(
       return alert('Fatura principal não encontrada para este AWB.')
     }
 
-    if (!ehReciboComplementar && contasBancariasRecibo.length > 0 && !reciboContaBancariaId) {
-      return alert('Informe o banco que recebeu o valor.') // HC_BANCO_RECIBO_V1
+    if (!reciboContaBancariaId) {
+      return alert((contasBancariasRecibo.length === 0 ? "Nenhuma conta bancária ativa foi carregada. Cadastre a conta em Painel financeiro > Caixa & Fundo e recarregue a página." : "Informe o banco que recebeu o valor.")) // HC_BANCO_RECIBO_OBRIGATORIO_V1
     }
 
     if (ehReciboComplementar && !documentoComplementar?.url) {
@@ -7417,7 +7417,7 @@ function conferirDocumentoManualHC(
 
     {/* HC_BANCO_RECIBO_V1 */}
     <div>
-      <label className="block text-sm font-black text-slate-300 mb-2">Banco que recebeu</label>
+      <label className="block text-sm font-black text-slate-300 mb-2">Banco que recebeu <span className="text-red-400">*</span></label>
       <select value={reciboContaBancariaId} onChange={(e) => setReciboContaBancariaId(e.target.value)} className="w-full">
         <option value="">Selecione o banco/conta</option>
         {contasBancariasRecibo.map((conta) => (
@@ -8941,7 +8941,7 @@ function conferirDocumentoManualHC(
     if (!dataRecebimento) return alert('Informe a data do recebimento.')
     if (valorPago <= 0) return alert('Informe o valor recebido.')
     if (!processo) return alert('A fatura não possui número de processo salvo.')
-    if (contasBancariasRecibo.length > 0 && !reciboAgenteContaBancariaId) return alert('Informe o banco que recebeu o valor.') // HC_BANCO_RECIBO_V1
+    if (!reciboAgenteContaBancariaId) return alert((contasBancariasRecibo.length === 0 ? "Nenhuma conta bancária ativa foi carregada. Cadastre a conta em Painel financeiro > Caixa & Fundo e recarregue a página." : "Informe o banco que recebeu o valor.")) // HC_BANCO_RECIBO_OBRIGATORIO_V1
 
     const abaPdf = reservarAbaPdfHC() // HC_PDF_AUTOABRIR_V1
     setEmitindoReciboAgente(true)
@@ -9677,7 +9677,7 @@ function conferirDocumentoManualHC(
                 <input value={reciboAgenteForma} onChange={(e) => setReciboAgenteForma(e.target.value)} className="mt-2 w-full" />
               </label>
               <label className="text-sm font-bold text-slate-300">
-                Banco que recebeu {/* HC_BANCO_RECIBO_V1 */}
+                Banco que recebeu <span className="text-red-400">*</span> {/* HC_BANCO_RECIBO_V1 */}
                 <select value={reciboAgenteContaBancariaId} onChange={(e) => setReciboAgenteContaBancariaId(e.target.value)} className="mt-2 w-full">
                   <option value="">Selecione o banco/conta</option>
                   {contasBancariasRecibo.map((conta) => (
