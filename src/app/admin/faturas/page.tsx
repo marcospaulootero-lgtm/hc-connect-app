@@ -157,6 +157,14 @@ type StatusPagamentoFinanceiro = {
   classe: string
 }
 
+// HC_BANCOS_RECIBO_FALLBACK_V1
+const BANCOS_RECIBO_PADRAO = [
+  { id: 'BANCO:ITAU', banco: 'ITAU', nome_conta: null },
+  { id: 'BANCO:BS2', banco: 'BS2', nome_conta: null },
+  { id: 'BANCO:CONTABILIZEI', banco: 'CONTABILIZEI BANK', nome_conta: null },
+]
+const contaReciboEhUuid = (id: string) => !!id && !String(id).startsWith('BANCO:')
+
 type AbaFaturasAdmin = 'FATURAS' | 'EMISSOR' | 'AGENTE_CARGA' | 'RECIBO' | 'COMPROVANTES' // HC_ABA_COMPROVANTES_FORMAIS_V1
 
 type ServicoFinanceiroEmbarque = {
@@ -267,6 +275,7 @@ export default function FaturasPage() {
   const [contasBancariasRecibo, setContasBancariasRecibo] = useState<{ id: string; banco: string | null; nome_conta: string | null }[]>([])
   const [reciboContaBancariaId, setReciboContaBancariaId] = useState('')
   const [reciboAgenteContaBancariaId, setReciboAgenteContaBancariaId] = useState('')
+  const [erroContasRecibo, setErroContasRecibo] = useState('') // HC_BANCOS_RECIBO_FALLBACK_V1
   const [observacoesRecibo, setObservacoesRecibo] = useState('')
   const [buscaClienteRecibo, setBuscaClienteRecibo] = useState('')
   const [reciboClienteId, setReciboClienteId] = useState('')
@@ -3421,7 +3430,11 @@ function conferirDocumentoManualHC(
       .eq('ativo', true)
       .order('banco', { ascending: true })
     if (error) console.warn('Contas bancárias indisponíveis para o recibo:', error.message)
-    setContasBancariasRecibo((data as any[]) || [])
+    const contas = (data as any[]) || []
+    // HC_BANCOS_RECIBO_FALLBACK_V1: sem contas cadastradas/visíveis, usa os bancos da HC (mesma lista
+    // das faturas DHL/FedEx). Esses ids não são uuid: o banco vai só no histórico, sem conta_bancaria_id.
+    setErroContasRecibo(error ? error.message : contas.length === 0 ? 'nenhuma conta ativa em financeiro_contas_bancarias' : '')
+    setContasBancariasRecibo(contas.length > 0 ? contas : BANCOS_RECIBO_PADRAO)
   }
 
   useEffect(() => {
@@ -3434,7 +3447,7 @@ function conferirDocumentoManualHC(
   }, [])
 
   useEffect(() => {
-    if (contasBancariasRecibo.length === 0 && (reciboSelecionado || reciboAgenteSelecionado)) void carregarContasBancariasRecibo()
+    if ((contasBancariasRecibo.length === 0 || erroContasRecibo) && (reciboSelecionado || reciboAgenteSelecionado)) void carregarContasBancariasRecibo()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reciboSelecionado, reciboAgenteSelecionado])
 
@@ -3561,7 +3574,7 @@ function conferirDocumentoManualHC(
         .filter(Boolean)
         .join(' | '),
     }
-    if (reciboContaBancariaId) payloadBase.conta_bancaria_id = reciboContaBancariaId // HC_BANCO_RECIBO_V1
+    if (contaReciboEhUuid(reciboContaBancariaId)) payloadBase.conta_bancaria_id = reciboContaBancariaId // HC_BANCO_RECIBO_V1
 
     if (financeiroAtual?.id) {
       const { error } = await gravarFinanceiroComConta(
@@ -7439,6 +7452,7 @@ function conferirDocumentoManualHC(
           <option key={conta.id} value={conta.id}>{rotuloContaRecibo(conta)}</option>
         ))}
       </select>
+      {erroContasRecibo ? <p className="mt-1 text-[11px] text-amber-300">Mostrando bancos padrão da HC (contas do Caixa & Fundo não carregaram: {erroContasRecibo}).</p> : null}
     </div>
 
     <textarea
@@ -8905,7 +8919,7 @@ function conferirDocumentoManualHC(
       mes_profit: dataRecebimento.slice(0, 7),
       observacoes: observacoesFinanceiro,
     }
-    if (reciboAgenteContaBancariaId) payload.conta_bancaria_id = reciboAgenteContaBancariaId // HC_BANCO_RECIBO_V1
+    if (contaReciboEhUuid(reciboAgenteContaBancariaId)) payload.conta_bancaria_id = reciboAgenteContaBancariaId // HC_BANCO_RECIBO_V1
 
     if (financeiroAtual?.id) {
       const { error } = await gravarFinanceiroComConta(
@@ -9699,6 +9713,7 @@ function conferirDocumentoManualHC(
                     <option key={conta.id} value={conta.id}>{rotuloContaRecibo(conta)}</option>
                   ))}
                 </select>
+                {erroContasRecibo ? <p className="mt-1 text-[11px] text-amber-300">Mostrando bancos padrão da HC (contas do Caixa & Fundo não carregaram: {erroContasRecibo}).</p> : null}
               </label>
             </div>
 
