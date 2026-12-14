@@ -96,6 +96,12 @@ async function processarRastreios(
   cronSecret: string,
   somenteAguardandoColeta = false
 ) {
+  // HC_RASTREIO_ARQUIVADOS_RECENTES_V1: arquivar é só organização da lista. Arquivados recentes
+  // (60 dias) e ainda não entregues continuam no rastreio para capturar coleta/entrega.
+  const limiteArquivadosRecentes = new Date(
+    Date.now() - 60 * 24 * 60 * 60 * 1000
+  ).toISOString().slice(0, 10)
+
   let consulta = supabase
     .from('embarques')
     .select(
@@ -104,7 +110,7 @@ async function processarRastreios(
     .not('awb', 'is', null)
     .not('awb', 'ilike', 'AGUARDANDO AWB%')
     .or(
-      'arquivado_admin.is.null,arquivado_admin.eq.false'
+      `arquivado_admin.is.null,arquivado_admin.eq.false,criado_em.gte.${limiteArquivadosRecentes}`
     )
     .not(
       'status_operacional',
