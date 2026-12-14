@@ -1181,7 +1181,15 @@ export default function FaturasPage() {
       }
       return itens.some((it: any) => regexImposto.test(String(it?.descricao || '')) && Number(it?.valor_brl || it?.valor_original || it?.valor || 0) > 0)
     })
-    return { impostos, lancado, total: impostos.reduce((acc, i) => acc + i.valor, 0) }
+    // HC_AVISO_IMPOSTO_EMBARQUE_V2: fatura complementar anexada no pacote (fatura_arquivos) também conta como lançada.
+    const idsFaturasEmbarque = new Set(faturas.filter((f: any) => f.embarque_id === embarque.id).map((f: any) => f.id))
+    const lancadoPorArquivo = arquivosFaturas.some((arquivo: any) => {
+      if (arquivo.embarque_id !== embarque.id && !idsFaturasEmbarque.has(arquivo.fatura_id)) return false
+      const texto = String((arquivo.tipo || '') + ' ' + (arquivo.nome || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+      if (texto.includes('BOLETO') || texto.includes('RECIBO')) return false
+      return texto.includes('COMPLEMENTAR') || texto.includes('IMPOSTO')
+    })
+    return { impostos, lancado: lancado || lancadoPorArquivo, total: impostos.reduce((acc, i) => acc + i.valor, 0) }
   }
 
   function normalizarAwb(valor?: any) {

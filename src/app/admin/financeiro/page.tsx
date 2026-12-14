@@ -1001,7 +1001,9 @@ export default function FinanceiroPage() {
     })
     if (!itens.length) return alert('Nenhuma fatura em aberto ou atrasada no filtro atual.')
 
-    const clientes = Array.from(new Set(itens.map((item: any) => String(item.cliente || '').trim().toUpperCase()).filter(Boolean)))
+    // HC_PDF_COBRANCA_CLIENTE_V2: "DORF KETAL BRASIL LTDA." e "DORF KETAL BRASIL LTDA" são o mesmo cliente.
+    const chaveCliente = (nome: any) => String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim()
+    const clientes = Array.from(new Set(itens.map((item: any) => chaveCliente(item.cliente)).filter(Boolean)))
     if (clientes.length > 1) {
       const continuar = confirm(
         'O filtro tem ' + clientes.length + ' clientes diferentes:\n\n' + clientes.slice(0, 8).join('\n') +
@@ -1013,6 +1015,15 @@ export default function FinanceiroPage() {
     setGerandoPdfCobranca(true)
     try {
       // Data de emissão: data em que a fatura do cliente foi gerada no portal.
+      // Data da fatura vem no próprio número: HC + AAMMDD + final do AWB (ex.: HC2612142733 = 14/12/2026).
+      const dataPeloNumero = (numero: any) => {
+        const m = String(numero || '').toUpperCase().match(/^HC(\d{2})(\d{2})(\d{2})/)
+        if (!m) return ''
+        const mes = Number(m[2])
+        const dia = Number(m[3])
+        if (mes < 1 || mes > 12 || dia < 1 || dia > 31) return ''
+        return '20' + m[1] + '-' + m[2] + '-' + m[3]
+      }
       const numeros = Array.from(new Set(itens.map((item: any) => String(item.fatura || '').trim()).filter(Boolean)))
       const emissaoPorNumero = new Map<string, string>()
       for (let i = 0; i < numeros.length; i += 150) {
@@ -1030,7 +1041,7 @@ export default function FinanceiroPage() {
       const linhas = itens
         .map((item: any) => {
           const venc = normalizarData(item.vencimento_cobranca) || normalizarData(item.vencimento_cliente) || normalizarData(item.venc_cliente) || normalizarData(item.vencimento) || normalizarData(item.data_vencimento) || ''
-          const emissao = normalizarData(emissaoPorNumero.get(String(item.fatura || '').trim()) || '') || normalizarData(item.criado_em) || ''
+          const emissao = dataPeloNumero(item.fatura) || normalizarData(emissaoPorNumero.get(String(item.fatura || '').trim()) || '') || normalizarData(item.criado_em) || ''
           const atraso = venc && venc < hoje ? diasEntre(venc, hoje) : 0
           return { cliente: String(item.cliente || '-'), awb: String(item.awb || '-'), fatura: String(item.fatura || '-'), emissao, venc, atraso, valor: Number(item.valor_cobranca || 0) }
         })
@@ -1081,7 +1092,7 @@ export default function FinanceiroPage() {
       pdf.setFont('helvetica', 'bold')
       pdf.setFontSize(11)
       pdf.setTextColor(15, 23, 42)
-      pdf.text('Cliente: ' + (clientes.length === 1 ? itens[0].cliente : 'Diversos'), margem, 102)
+      pdf.text('Cliente: ' + (clientes.length === 1 ? String(itens[0].cliente || '').trim().replace(/\.$/, '') : 'Diversos'), margem, 102)
 
       const cols = clientes.length > 1
         ? [{ t: 'Cliente', x: margem, w: 130 }, { t: 'AWB', x: 172 }, { t: 'Fatura', x: 248 }, { t: 'Emissão', x: 330 }, { t: 'Vencimento', x: 390 }, { t: 'Dias atraso', x: 458 }, { t: 'Valor', x: largura - margem, r: true }]
