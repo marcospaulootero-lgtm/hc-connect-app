@@ -312,6 +312,7 @@ export default function FaturasPage() {
   const [buscandoClientesEmissor, setBuscandoClientesEmissor] = useState(false)
   const [buscaUsuarioEmissor, setBuscaUsuarioEmissor] = useState('')
   const [emissorEmbarqueId, setEmissorEmbarqueId] = useState('')
+  const embarqueEmissorAtualRef = useRef('') // HC_EMISSOR_DATA_PELO_RASTREIO_V1
   const [emissorClienteId, setEmissorClienteId] = useState('')
   const [emissorUsuarioId, setEmissorUsuarioId] = useState('')
   const [emissorDespachante, setEmissorDespachante] = useState('')
@@ -5589,6 +5590,7 @@ function conferirDocumentoManualHC(
     }
 
     setEmissorEmbarqueId(embarqueId)
+    embarqueEmissorAtualRef.current = embarqueId
 
     const embarque = embarques.find((item) => item.id === embarqueId) || null
     if (!embarque) return
@@ -5619,7 +5621,7 @@ function conferirDocumentoManualHC(
     const valor = valorFinanceiro(financeiro) || numero(embarque.valor_fechado) || numero(embarque.valor_cobrado_cliente) || numero(embarque.valor_venda)
     const vencimentoExistente = normalizarData(vencimentoFinanceiro(financeiro)) || ''
     const vencimento = vencimentoExistente || vencimentoPadraoCliente(clienteFaturamentoAutomatico)
-    const dataEmbarque = normalizarData(embarque.data_envio) || ''
+    const dataEmbarque = normalizarData(embarque.data_envio) || normalizarData((embarque as any).data_coleta) || ''
     const taxa = numero(embarque.taxa_conversao)
     const numeroAtual = faturaDoEmbarque(embarque.id)?.numero_fatura || gerarNumeroFaturaSugerido(embarque)
     const transportadoraDhl = normalizarTexto(embarque.transportadora || '').includes('DHL')
@@ -5698,6 +5700,48 @@ function conferirDocumentoManualHC(
       }
     } else {
       void carregarCambioAutomaticoEmissor('DOLAR_VENDA_DIA', true)
+    }
+
+    if (!dataEmbarque) void buscarDataEmbarquePeloRastreio(embarque, transportadoraDhl)
+  }
+
+  // HC_EMISSOR_DATA_PELO_RASTREIO_V1: embarque sem data de envio no portal → consulta o rastreio
+  // (mesma rota do botão "Atualizar rastreio") e preenche a Data do embarque com a coleta.
+  async function buscarDataEmbarquePeloRastreio(embarque: Embarque, transportadoraDhl: boolean) {
+    const awb = String(embarque.awb || '').replace(/\D/g, '')
+    if (awb.length < 8) return
+    try {
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) return
+      if (transportadoraDhl) setEmissorAvisoCambio('Buscando a data de coleta no rastreio da transportadora...')
+      await fetch('/api/rastreio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
+        body: JSON.stringify({ embarque_id: embarque.id }),
+      }).catch(() => null)
+      const { data } = await supabase
+        .from('embarques')
+        .select('data_envio, data_coleta, status_operacional')
+        .eq('id', embarque.id)
+        .maybeSingle()
+      const dataRastreio = normalizarData(data?.data_envio) || normalizarData(data?.data_coleta) || ''
+      if (data) {
+        setEmbarques((atuais) => atuais.map((item) => (item.id === embarque.id ? { ...item, ...data } as Embarque : item)))
+      }
+      if (embarqueEmissorAtualRef.current !== embarque.id) return
+      if (!dataRastreio) {
+        if (transportadoraDhl) {
+          setEmissorAvisoCambio('O rastreio ainda não informa a data de coleta. Informe a Data do embarque para buscar a PTAX DHL do mês anterior.')
+        }
+        return
+      }
+      setEmissorDataEmbarque((atual) => atual || dataRastreio)
+      if (transportadoraDhl) {
+        setEmissorDataPtaxDhlMesAnterior(sugestaoPtaxDhlMesAnterior(dataRastreio).data)
+        void carregarCambioAutomaticoEmissor('PTAX_DHL_MES_ANTERIOR', true, dataRastreio)
+      }
+    } catch (erro) {
+      console.error('Não foi possível buscar a data de coleta pelo rastreio:', erro)
     }
   }
 

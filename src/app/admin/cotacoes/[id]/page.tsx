@@ -1062,6 +1062,14 @@ export default function DetalheCotacaoAdminPage() {
         },
       ])
 
+      // HC_CRIADO_COTACAO_PRESERVA_STATUS_V1: o gatilho da timeline copia o nome do evento para o status;
+      // o evento é só histórico, o embarque continua "Aguardando AWB".
+      await supabase
+        .from('embarques')
+        .update({ status_operacional: 'Aguardando AWB' })
+        .eq('id', novoEmbarque.id)
+        .eq('status_operacional', 'CRIADO POR COTAÇÃO')
+
       alert(
         'Embarque criado com sucesso.\n\nAgora informe o AWB. Ao salvar o número real, o portal tentará atualizar o rastreio imediatamente.'
       )
