@@ -5,6 +5,10 @@ import { jsPDF } from 'jspdf'
 import { supabase } from '@/lib/supabaseClient'
 import { formatarEntradaTaxaBR, formatarEntradaValorBR, numeroValorBR } from '@/lib/valorContabil'
 
+
+// HC_OBSERVACOES_DHL_V1: condições comerciais, sem expor custos de compra negociados.
+const OBSERVACOES_DHL_PADRAO = "Valores sujeitos à confirmação do peso real, peso volumétrico (C x L x A / 5.000), dimensões e características de cada volume na conferência da DHL.\nPodem incidir sobretaxas de combustível, demanda, coleta ou entrega em área remota, endereço residencial e correção de endereço, conforme rota e condições vigentes.\nManuseio adicional: dimensões excedentes, embalagem irregular, peso elevado, sobrepeso e volumes não empilháveis, quando aplicáveis. A partir de 01/01/2027, a referência do novo tarifário para dimensão é maior lado acima de 100 cm ou segundo maior lado acima de 80 cm; por peso real, entre 25 e 70 kg; sobrepeso acima de 70 kg. Para embarques anteriores, consultar as regras vigentes.\nMercadorias perigosas, baterias de lítio, gelo seco e outros produtos sujeitos a manuseio especial dependem de aceitação e poderão gerar custos adicionais.\nConforme a operação, poderão incidir despesas de entrega de documentos, desembaraço, armazenagem, DTA, despacho de exportação, anuências, licenças, impostos, antecipação de tributos e serviços administrativos.\nSeguro, GoGreen Plus e demais serviços opcionais serão considerados conforme contratação e condições aplicáveis.\nValores adicionais não discriminados nesta proposta poderão ser apurados após a coleta, conferência ou desembaraço, conforme efetiva incidência e condições comerciais aplicáveis. Encargos já incluídos na composição da cotação não serão cobrados em duplicidade."
+
 type ModeloCotacao = 'DHL_IMPORTACAO_FORMAL' | 'FEDEX_EXPORTACAO'
 
 type Props = {
@@ -55,6 +59,7 @@ type FormEmissor = {
   impostosDestino: string
   descricaoMercadoria: string
   observacoesComerciais: string
+  observacoesDhl: string
 }
 
 function numero(valor: any) {
@@ -131,6 +136,7 @@ export default function EmissorCotacaoHC({
 }: Props) {
   const [modelo, setModelo] = useState<ModeloCotacao>(() => modeloInicial(cotacao))
   const [gerando, setGerando] = useState(false)
+  const cotacaoDhl = modelo === 'DHL_IMPORTACAO_FORMAL'
 
   const [form, setForm] = useState<FormEmissor>({
     cliente: cotacao?.empresa_solicitante || cotacao?.cliente_final || cotacao?.solicitante_nome || '',
@@ -159,6 +165,7 @@ export default function EmissorCotacaoHC({
     impostosDestino: '',
     descricaoMercadoria: cotacao?.descricao_mercadoria || '',
     observacoesComerciais: cotacao?.observacoes || '',
+    observacoesDhl: typeof objetoSeguro(objetoSeguro(cotacao?.dados_emissor)?.form)?.observacoesDhl === 'string' ? objetoSeguro(objetoSeguro(cotacao?.dados_emissor)?.form).observacoesDhl : OBSERVACOES_DHL_PADRAO,
   })
 
   function atualizar(campo: keyof FormEmissor, valor: string | boolean) {
@@ -670,6 +677,14 @@ export default function EmissorCotacaoHC({
     info('Descrição', form.descricaoMercadoria || '-')
     info('Observações comerciais', form.observacoesComerciais || cotacao?.observacoes || '-')
 
+    if (cotacaoDhl) {
+      const linhasDhl = (form.observacoesDhl.trim() || OBSERVACOES_DHL_PADRAO).split(/\r?\n/).map(linha => linha.trim()).filter(Boolean)
+      secao('OBSERVAÇÕES - TARIFAS ADICIONAIS DHL')
+      for (const linha of linhasDhl) {
+        info('•', linha)
+      }
+    }
+
     inserirRodapePdf()
 
     return doc
@@ -780,6 +795,7 @@ export default function EmissorCotacaoHC({
               impostosDestino: form.impostosDestino,
               descricao_mercadoria: form.descricaoMercadoria || null,
               observacoes: form.observacoesComerciais || null,
+              observacoesDhl: form.observacoesDhl,
             },
             volumes: Array.isArray(cotacao.volumes) ? cotacao.volumes : [],
             itensEnvio: itensEnvioAtual(),
@@ -929,6 +945,17 @@ export default function EmissorCotacaoHC({
           <CampoTextoCotacao label="Descrição da mercadoria" value={form.descricaoMercadoria} onChange={(v) => atualizar('descricaoMercadoria', v)} />
           <CampoTextoCotacao label="Observações comerciais" value={form.observacoesComerciais} onChange={(v) => atualizar('observacoesComerciais', v)} />
         </div>
+            {cotacaoDhl && (
+              <div className="mt-4 rounded-2xl border border-amber-500/50 bg-amber-950/20 p-4">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-black text-amber-200">Observações - Tarifas adicionais DHL</p>
+                  <button type="button" className="rounded-lg border border-amber-700 px-3 py-1 text-xs font-bold text-amber-200" onClick={() => atualizar('observacoesDhl', OBSERVACOES_DHL_PADRAO)}>Restaurar texto padrão</button>
+                </div>
+                <textarea aria-label="Observações - Tarifas adicionais DHL" value={form.observacoesDhl} onChange={e => atualizar('observacoesDhl', e.target.value)} className="min-h-[220px] w-full rounded-lg border border-amber-800 bg-slate-950 p-3 text-sm text-slate-200" />
+                <p className="mt-2 text-xs text-slate-400">Editável por cotação. Aparece no PDF e não altera o total do frete. Se o campo ficar vazio, o PDF utilizará o texto padrão.</p>
+              </div>
+            )}
+
       </div>
 
       <div className="flex flex-wrap gap-4">
