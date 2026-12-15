@@ -83,6 +83,24 @@ const [assinatura,setAssinatura]=useState('')
 const [tabelaDhl,setTabelaDhl]=useState<TabelaDhl|null>(null)
 const [descontoPublicoImp,setDescontoPublicoImp]=useState('')
 const [descontoPublicoExp,setDescontoPublicoExp]=useState('')
+const [descontoSalvo,setDescontoSalvo]=useState('')
+useEffect(()=>{
+ try{const d=JSON.parse(localStorage.getItem('hc_dhl_descontos_local_v1')||'{}')
+ const ok=(v:unknown)=>typeof v==='string'&&v.trim()!==''&&Number.isFinite(num(v))&&num(v)>=0&&num(v)<100
+ if(ok(d.imp))setDescontoPublicoImp(d.imp)
+ if(ok(d.exp))setDescontoPublicoExp(d.exp)
+ }catch{}
+},[])
+function salvarDescontos(){
+ try{
+ const anterior=JSON.parse(localStorage.getItem('hc_dhl_descontos_local_v1')||'{}')
+ const ok=(v:string)=>v.trim()!==''&&Number.isFinite(num(v))&&num(v)>=0&&num(v)<100
+ const valor=origem.countryCode==='BR'?descontoPublicoExp:descontoPublicoImp
+ if(!ok(valor)){setDescontoSalvo('Informe um desconto válido.');return}
+ localStorage.setItem('hc_dhl_descontos_local_v1',JSON.stringify({...anterior,[origem.countryCode==='BR'?'exp':'imp']:valor}))
+ setDescontoSalvo('Desconto salvo neste navegador.')
+ }catch{setDescontoSalvo('Não foi possível salvar neste navegador.')}
+}
 const [confirmarEstimativa,setConfirmarEstimativa]=useState(false)
 const tabelaEfetiva=tabelaDhl&&data>=tabelaDhl.inicio&&data<=tabelaDhl.fim?tabelaDhl:data.startsWith('2026-')?DHL_PUBLICO_2026 as TabelaDhl:null
 const usandoPublica=!!tabelaEfetiva&&tabelaEfetiva!==tabelaDhl
@@ -109,6 +127,12 @@ useEffect(()=>{
 },[data,carrier,modoCombustivel,fuelRefresh])
 const [servicosDhl,setServicosDhl]=useState<Record<string,boolean>>({})
 const [horaDhl,setHoraDhl]=useState('normal')
+const [demandaManual,setDemandaManual]=useState('')
+const [demandaRota,setDemandaRota]=useState('')
+const chaveDemanda=[origem.countryCode,destino.countryCode,data].join('|')
+const periodoDemanda=data>='2026-10-01'&&data<='2027-02-05'
+const demandaValidada=origem.countryCode==='BR'&&destino.countryCode==='US'&&data>='2026-12-14'&&data<='2026-12-20'
+const demandaManualAtual=demandaRota===chaveDemanda?demandaManual:''
 const [valorSeguradoDhl,setValorSeguradoDhl]=useState('')
 const [seguroPctDhl,setSeguroPctDhl]=useState('')
 const [seguroMinDhl,setSeguroMinDhl]=useState('')
@@ -133,7 +157,7 @@ async function importarTabela(e:React.ChangeEvent<HTMLInputElement>){
   setTabelaDhl(t);setErros([])
  }catch(e:any){setErros([e.message||'Não foi possível ler o tarifário.'])}
 }
-const assinaturaAtual=JSON.stringify({origem,destino,data,volumes,valorMercadoria,moedaMercadoria,tipo,documento,carrier,incoterm,anoTabela:tabelaEfetiva?.ano,usandoPublica,descontoPublico,combustivelDhl,modoCombustivel,fuelInicio:fuelOficial?.inicio,fuelFim:fuelOficial?.fim,adicionaisFuelDhl,adicionaisSemFuelDhl,servicosDhl,horaDhl,valorSeguradoDhl,seguroPctDhl,seguroMinDhl,edDhl,tributosDhl,gogreenDhl,riscoDhl})
+const assinaturaAtual=JSON.stringify({origem,destino,data,volumes,valorMercadoria,moedaMercadoria,tipo,documento,carrier,incoterm,anoTabela:tabelaEfetiva?.ano,usandoPublica,descontoPublico,combustivelDhl,modoCombustivel,fuelInicio:fuelOficial?.inicio,fuelFim:fuelOficial?.fim,adicionaisFuelDhl,adicionaisSemFuelDhl,servicosDhl,horaDhl,demandaManualAtual,valorSeguradoDhl,seguroPctDhl,seguroMinDhl,edDhl,tributosDhl,gogreenDhl,riscoDhl})
 const valido=assinatura===assinaturaAtual
 useEffect(()=>{setConfirmarEstimativa(false)},[assinaturaAtual,extra,margem,tabelaDhl,modoPreco])
 const peso=volumes.reduce((a,v)=>a+(num(v.quantidade)||0)*(num(v.peso_kg)||0),0)
@@ -165,7 +189,13 @@ for(const v of volumes){
  if(v.naoEmpilhavel)contaDhl.naoEmpilhavel+=q
 }
 const onDhl=(k:string)=>!!servicosDhl[k]
+// A página pública indica incidência de combustível, mas rotula a matriz em BRL.
+ // A referência USD 0,30/kg está comprovada apenas na cotação comparada BR→US.
+const demandaManualOk=validoNumDhl(demandaManualAtual)
+const demandaOk=demandaManualOk||demandaValidada
+const demandaUsdKg=demandaManualOk?num(demandaManualAtual):demandaValidada?0.30:0
 const linhasDhl:{id:string;nome:string;valor:number;fuel:boolean;grupo:'taxa'|'opcional';auto?:boolean;nota?:string}[]=[
+ {id:'demanda',nome:'Sobretaxa de demanda',valor:roundDhl(taxado*demandaUsdKg),fuel:true,grupo:'taxa',auto:true,nota:demandaValidada&&!demandaManualOk?'USD 0,30/kg — referência validada da rota nesta semana':demandaManualOk?'USD/kg informado para esta rota e data':periodoDemanda?'Informe USD/kg confirmado para a rota; fonte pública com divergência de moeda':'Confirme incidência (informe zero se não aplicável)'},
  {id:'sobrepeso',nome:'Manuseio de sobrepeso',valor:contaDhl.sobrepeso*(novoDhl?120:112),fuel:true,grupo:'taxa',auto:true},
  {id:'dimensao',nome:'Manuseio de medida excedente',valor:contaDhl.dimensao*(novoDhl?24:23.5),fuel:true,grupo:'taxa',auto:true},
  {id:'manuseio',nome:'Manuseio adicional por peso / peça não convencional',valor:contaDhl.manuseio*(novoDhl?24:23.5),fuel:true,grupo:'taxa',auto:true},
@@ -198,18 +228,22 @@ const totaisDhl=(()=>{
  const descontoOk=!usandoPublica||(validoNumDhl(descontoPublico)&&num(descontoPublico)<100)
  try{
  const f=freteTabelaDhl(tabelaEfetiva,impDhl?'IMP':'EXP',zonaDhl,taxado,documento)
- const frete=usandoPublica&&descontoOk?roundDhl(f.frete*(1-num(descontoPublico)/100)):f.frete
+ const desconto=usandoPublica&&descontoOk?roundDhl(f.frete*num(descontoPublico)/100):0
+ const frete=roundDhl(f.frete-desconto)
  const temFuel=validoNumDhl(combustivelDhl)&&num(combustivelDhl)<=100&&(modoCombustivel==='MANUAL'||!!fuelOficial&&fuelOficial.dataColeta===data&&!fuelLoading)
  const adicionaisValidos=validoNumDhl(adicionaisFuelDhl)&&validoNumDhl(adicionaisSemFuelDhl)
  const taxa=roundDhl(linhasAtivasDhl.filter(x=>x.grupo==='taxa').reduce((a,x)=>a+x.valor,0))
  const opcional=roundDhl(linhasAtivasDhl.filter(x=>x.grupo==='opcional').reduce((a,x)=>a+x.valor,0))
- const fuelLinhas=temFuel?[{nome:'Frete internacional',valor:frete},...linhasAtivasDhl.filter(x=>x.fuel),{nome:'Outros adicionais elegíveis',valor:num(adicionaisFuelDhl)||0}].filter(x=>x.valor>0).map(x=>({nome:x.nome,valor:roundDhl(x.valor*num(combustivelDhl)/100)})):[]
- const fuel=roundDhl(fuelLinhas.reduce((a,x)=>a+x.valor,0))
+ const basesFuel=[{nome:'Frete internacional',valor:frete},...linhasAtivasDhl.filter(x=>x.fuel),{nome:'Outros adicionais elegíveis',valor:num(adicionaisFuelDhl)||0}].filter(x=>x.valor>0)
+ const fuelLinhas=temFuel?basesFuel.map(x=>({nome:x.nome,valor:roundDhl(x.valor*num(combustivelDhl)/100)})):[]
+ const fuel=temFuel?roundDhl(basesFuel.reduce((a,x)=>a+x.valor,0)*num(combustivelDhl)/100):0
+ const ajusteFuel=roundDhl(fuel-fuelLinhas.reduce((a,x)=>a+x.valor,0))
+ if(ajusteFuel!==0)fuelLinhas.push({nome:'Ajuste de arredondamento',valor:ajusteFuel})
  const adicionais=roundDhl(taxa+opcional+(num(adicionaisFuelDhl)||0)+(num(adicionaisSemFuelDhl)||0))
- return {frete,peso:f.peso,taxa,opcional,fuel,fuelLinhas,adicionais,descontoOk,temFuel,total:temFuel&&adicionaisValidos&&!precisaValorDhl&&!(novoDhl&&(onDhl('sabado')||onDhl('seguranca')))?roundDhl(frete+adicionais+fuel):null}
+ return {frete,freteBruto:f.frete,desconto,peso:f.peso,taxa,opcional,fuel,fuelLinhas,adicionais,descontoOk,temFuel,total:temFuel&&adicionaisValidos&&!precisaValorDhl&&!(novoDhl&&(onDhl('sabado')||onDhl('seguranca')))?roundDhl(frete+adicionais+fuel):null}
  }catch{return null}
 })()
-const tTabela:Tarifa|undefined=totaisDhl?.total!=null?{id:'DHL-TABELA',transportadora:'DHL',servico:impDhl?'IMPORT EXPRESS WORLDWIDE':'EXPRESS WORLDWIDE',moeda:'USD',total:totaisDhl.total,prazo:'A confirmar',entrega:'',ambiente:usandoPublica?'tarifa pública — estimativa':'tarifário negociado estimado'}:undefined
+const tTabela:Tarifa|undefined=totaisDhl?.total!=null?{id:'DHL-TABELA',transportadora:'DHL',servico:(impDhl?'IMPORT ':'')+(horaDhl==='12'?'EXPRESS 12:00':horaDhl==='9'?'EXPRESS 9:00':horaDhl==='1030'?'EXPRESS 10:30':'EXPRESS WORLDWIDE'),moeda:'USD',total:totaisDhl.total,prazo:'A confirmar',entrega:'',ambiente:usandoPublica?'tarifa pública — estimativa':'tarifário negociado estimado'}:undefined
 const t=modoPreco==='TABELA'?tTabela:valido?tarifas.find(x=>x.id===selecionada):undefined
 const fxValido=fxData===data
 const cambioCompra=t?.transportadora==='DHL'?(fxValido?dhlFx?.valor:undefined):num(fedexFx)
@@ -220,7 +254,7 @@ const vendaBRL=custo>0&&m>=0&&m<100?custo/(1-m/100):0
 const vendaUSD=vendaCambio>0?Math.ceil(vendaBRL/vendaCambio*100)/100:0
 const valoresDisponiveis=!!t&&custo>0&&vendaUSD>0&&(t.moeda==='BRL'||!!cambioCompra&&cambioCompra>0)
 const cargaPermitida=dimensoesValidasDhl&&peso<=3000&&taxado<=3000&&volumes.reduce((a,v)=>a+num(v.quantidade),0)<=100&&!volumes.some(v=>num(v.peso_kg)>(anoDhl===2026?300:1000)||Math.max(num(v.comprimento_cm),num(v.largura_cm),num(v.altura_cm))>300)
-const pronto=valoresDisponiveis&&t?.ambiente!=='teste'&&(modoPreco!=='TABELA'||!!totaisDhl?.descontoOk&&confirmarEstimativa&&cargaPermitida&&data>=hoje()&&Number.isFinite(num(valorMercadoria))&&num(valorMercadoria)>=0)
+const pronto=valoresDisponiveis&&t?.ambiente!=='teste'&&(modoPreco!=='TABELA'||!!totaisDhl?.descontoOk&&demandaOk&&confirmarEstimativa&&cargaPermitida&&data>=hoje()&&Number.isFinite(num(valorMercadoria))&&num(valorMercadoria)>=0)
 function validar(){
 if(!origem.cityName.trim()||!destino.cityName.trim()||(origem.countryCode==='BR')===(destino.countryCode==='BR'))throw Error('Informe origem e destino internacionais, com uma das pontas no Brasil.')
 if(!data||data<hoje())throw Error('Informe data de coleta não anterior a hoje.')
@@ -293,7 +327,7 @@ return <main className="mx-auto min-h-screen max-w-[1160px] space-y-3 p-4 text-s
 <div className="mt-3 grid grid-cols-3 gap-3 text-sm">{[['Peso real',peso],['Peso dimensional',cubado],['Peso taxado estimado',taxado]].map(([k,v])=><div key={String(k)} className="rounded-lg bg-slate-950 p-3"><p className="text-slate-400">{k}</p><strong>{Number(v).toFixed(2)} kg</strong></div>)}</div><p className="mt-2 text-xs text-slate-400">Divisor 5.000; soma do maior peso por peça. A transportadora pode aplicar outras regras e mínimos.</p>
 </section>
 <section className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-700 px-4 py-3"><div><span className="font-semibold">Combustível DHL: </span><strong className="text-sky-300">{combustivelDhl?combustivelDhl.replace('.',',')+'%':'—'}</strong><span className="ml-2 text-xs text-slate-400">{fuelLoading?'Consultando...':fuelOficial?.origem==='reserva-publicada'?'Reserva publicada':modoCombustivel==='MANUAL'?'Manual':fuelOficial?'Fonte DHL':''}</span></div><span className="text-xs text-slate-400">{usandoPublica?'Tarifa pública com desconto':tabelaEfetiva?'Tarifário negociado':'Sem tarifário válido'}</span></div>
-{fuelErro&&<p className="text-xs text-amber-300">{fuelErro}</p>}{usandoPublica&&<div className={panel}><label className="block font-semibold">Desconto DHL — {impDhl?'importação':'exportação'} (%)<input className={cx} inputMode="decimal" value={descontoPublico} onChange={e=>impDhl?setDescontoPublicoImp(e.target.value):setDescontoPublicoExp(e.target.value)} placeholder="Informe o desconto contratado"/></label>{!descontoPublico.trim()&&<p className="mt-1 text-xs text-amber-300">Até informar o desconto, os valores exibidos são de tabela pública.</p>}</div>}<details className={panel}><summary className="cursor-pointer font-semibold text-slate-300">Configurações do tarifário e combustível</summary>
+{fuelErro&&<p className="text-xs text-amber-300">{fuelErro}</p>}{usandoPublica&&<div className={panel}><label className="block font-semibold">Desconto DHL — {impDhl?'importação':'exportação'} (%)<input className={cx} inputMode="decimal" value={descontoPublico} onChange={e=>impDhl?setDescontoPublicoImp(e.target.value):setDescontoPublicoExp(e.target.value)} placeholder="Informe o desconto contratado" onFocus={()=>setDescontoSalvo('')}/></label><button type="button" onClick={salvarDescontos} className="mt-2 text-xs text-sky-300 underline">Salvar desconto neste navegador</button>{descontoSalvo&&<p className="mt-1 text-xs text-slate-300">{descontoSalvo}</p>}{!descontoPublico.trim()&&<p className="mt-1 text-xs text-amber-300">Até informar o desconto, os valores exibidos são de tabela pública.</p>}</div>}<details className={panel}><summary className="cursor-pointer font-semibold text-slate-300">Configurações do tarifário e combustível</summary>
 <p className="mt-1 text-xs text-slate-400">Importe o arquivo JSON privado da HC. Os preços negociados ficam na memória desta página, não no GitHub. Reimporte após recarregar. Cálculo de frete base por país, peso e vigência, sem reaplicar desconto.</p>
 <div className="mt-3 grid gap-3 md:grid-cols-2">
 <div className="space-y-2"><label>Tarifário privado JSON (opcional para 2026)<input type="file" accept=".json,application/json" className={cx} onChange={importarTabela}/></label><p className="text-xs text-emerald-300">{usandoPublica?'Guia público DHL 2026 carregado automaticamente':tabelaEfetiva?'Tabela negociada '+tabelaEfetiva.ano+' carregada':'Nenhuma tabela válida para a coleta'}</p>{usandoPublica&&<><a href={FONTE_DHL_PUBLICO_2026} target="_blank" rel="noreferrer" className="text-xs text-sky-300 underline">Guia público DHL 2026 — páginas 23 a 28</a><label className="block text-xs">Desconto confirmado de importação (%)<input className={cx} inputMode="decimal" value={descontoPublicoImp} onChange={e=>setDescontoPublicoImp(e.target.value)}/></label><label className="block text-xs">Desconto confirmado de exportação (%)<input className={cx} inputMode="decimal" value={descontoPublicoExp} onChange={e=>setDescontoPublicoExp(e.target.value)}/></label><p className="text-xs text-amber-300">Referência pública com desconto informado, não preço de conta confirmado. A tabela privada válida tem prioridade e já contém descontos.</p></>}</div>
@@ -307,21 +341,21 @@ return <main className="mx-auto min-h-screen max-w-[1160px] space-y-3 p-4 text-s
 </details>
 <div className="grid items-start gap-3 md:grid-cols-2">
 <div className="space-y-3">
-{(['taxa','opcional'] as const).map(grupo=><div key={grupo} className={panel}><h3 className="mb-2 text-base font-bold">{grupo==='taxa'?'Sobretaxas':'Serviços opcionais'}</h3><table className="w-full text-sm"><thead><tr className="text-xs text-slate-400"><th className="p-2 text-left">Serviço</th><th className="p-2">Aplicar</th><th className="p-2 text-right">USD</th></tr></thead><tbody>{linhasDhl.filter(x=>x.grupo===grupo).map(x=><tr key={x.id} className="border-t border-blue-950"><td className="p-2">{x.nome}{x.nota&&<p className="text-xs text-slate-400">{x.nota}</p>}{x.id==='gogreen'&&onDhl(x.id)&&<input className={cxEdit} placeholder="USD/kg" value={gogreenDhl} onChange={e=>setGogreenDhl(e.target.value)}/>}{x.id==='risco'&&novoDhl&&onDhl(x.id)&&<input className={cxEdit} placeholder="Valor USD confirmado" value={riscoDhl} onChange={e=>setRiscoDhl(e.target.value)}/>}{x.id==='seguro'&&onDhl(x.id)&&<div className="mt-2 grid gap-2"><input aria-label="Valor segurado USD" className={cxEdit} placeholder="Valor segurado USD" value={valorSeguradoDhl} onChange={e=>setValorSeguradoDhl(e.target.value)}/><input aria-label="Percentual seguro" className={cxEdit} placeholder="Percentual contratado (padrão público 1%)" value={seguroPctDhl} onChange={e=>setSeguroPctDhl(e.target.value)}/><input aria-label="Mínimo seguro USD" className={cxEdit} placeholder={'Mínimo contratado (padrão público '+(novoDhl?'16,50':'16,00')+')'} value={seguroMinDhl} onChange={e=>setSeguroMinDhl(e.target.value)}/></div>}{x.id==='ed'&&onDhl(x.id)&&<input aria-label="Custo ED" className={cxEdit} placeholder="Custo contratado USD (padrão 60)" value={edDhl} onChange={e=>setEdDhl(e.target.value)}/>}{x.id==='dtp'&&onDhl(x.id)&&<input className={cxEdit} placeholder="Tributos USD" value={tributosDhl} onChange={e=>setTributosDhl(e.target.value)}/>}</td><td className="p-2 text-center">{x.id==='hora'?<select className={cxEdit} value={horaDhl} onChange={e=>setHoraDhl(e.target.value)}><option value="normal">Não</option><option value="9">09:00</option>{!impDhl&&<option value="1030">10:30</option>}<option value="12">12:00</option></select>:x.auto?<span className="text-xs text-sky-300">Auto</span>:<input aria-label={x.nome} type="checkbox" checked={onDhl(x.id)} onChange={e=>setServicosDhl(old=>({...old,[x.id]:e.target.checked}))}/>}</td><td className="p-2 text-right font-semibold">{usdDhl(x.valor)}</td></tr>)}</tbody></table></div>)}
+{(['taxa','opcional'] as const).map(grupo=><div key={grupo} className={panel}><h3 className="mb-2 text-base font-bold">{grupo==='taxa'?'Sobretaxas':'Serviços opcionais'}</h3><table className="w-full text-sm"><thead><tr className="text-xs text-slate-400"><th className="p-2 text-left">Serviço</th><th className="p-2">Aplicar</th><th className="p-2 text-right">USD</th></tr></thead><tbody>{linhasDhl.filter(x=>x.grupo===grupo).map(x=><tr key={x.id} className="border-t border-blue-950"><td className="p-2">{x.nome}{x.nota&&<p className="text-xs text-slate-400">{x.nota}</p>}{x.id==='demanda'&&<div className="mt-1"><input aria-label="Demanda USD por kg" className={cxEdit} placeholder={demandaValidada?'0,30 (automático)':'USD/kg (0 se não incidir)'} value={demandaManualAtual} onChange={e=>{setDemandaRota(chaveDemanda);setDemandaManual(e.target.value)}}/><a href="https://mydhl.express.dhl/br/pt/ship/surcharges/demand-surcharge.html" target="_blank" rel="noreferrer" className="text-xs text-sky-300 underline">Fonte DHL</a></div>}{x.id==='gogreen'&&onDhl(x.id)&&<input className={cxEdit} placeholder="USD/kg" value={gogreenDhl} onChange={e=>setGogreenDhl(e.target.value)}/>}{x.id==='risco'&&novoDhl&&onDhl(x.id)&&<input className={cxEdit} placeholder="Valor USD confirmado" value={riscoDhl} onChange={e=>setRiscoDhl(e.target.value)}/>}{x.id==='seguro'&&onDhl(x.id)&&<div className="mt-2 grid gap-2"><input aria-label="Valor segurado USD" className={cxEdit} placeholder="Valor segurado USD" value={valorSeguradoDhl} onChange={e=>setValorSeguradoDhl(e.target.value)}/><input aria-label="Percentual seguro" className={cxEdit} placeholder="Percentual contratado (padrão público 1%)" value={seguroPctDhl} onChange={e=>setSeguroPctDhl(e.target.value)}/><input aria-label="Mínimo seguro USD" className={cxEdit} placeholder={'Mínimo contratado (padrão público '+(novoDhl?'16,50':'16,00')+')'} value={seguroMinDhl} onChange={e=>setSeguroMinDhl(e.target.value)}/></div>}{x.id==='ed'&&onDhl(x.id)&&<input aria-label="Custo ED" className={cxEdit} placeholder="Custo contratado USD (padrão 60)" value={edDhl} onChange={e=>setEdDhl(e.target.value)}/>}{x.id==='dtp'&&onDhl(x.id)&&<input className={cxEdit} placeholder="Tributos USD" value={tributosDhl} onChange={e=>setTributosDhl(e.target.value)}/>}</td><td className="p-2 text-center">{x.id==='hora'?<select className={cxEdit} value={horaDhl} onChange={e=>setHoraDhl(e.target.value)}><option value="normal">Não</option><option value="9">09:00</option>{!impDhl&&<option value="1030">10:30</option>}<option value="12">12:00</option></select>:x.auto?<span className="text-xs text-sky-300">Auto</span>:<input aria-label={x.nome} type="checkbox" checked={onDhl(x.id)} onChange={e=>setServicosDhl(old=>({...old,[x.id]:e.target.checked}))}/>}</td><td className="p-2 text-right font-semibold">{usdDhl(x.valor)}</td></tr>)}</tbody></table></div>)}
 <p className="text-xs text-amber-300">Tarifas 2026 públicas; manuseio por peça estimado conforme a lógica da planilha de 2025 (confirmar unidade faturada). Em 2027, regras atualizadas. ED e demais taxas de chegada podem ter câmbio próprio. GoGreen e risco exigem confirmação quando necessário.</p>
 </div>
 <div className="self-start rounded-xl border border-slate-700/80 bg-[#0a1527] p-4 md:sticky md:top-4">
 <h3 className="text-base font-bold text-white">Composição do preço</h3>
 <p className="my-2 text-sm text-slate-400">{impDhl?'Importação':'Exportação'} • Zona {zonaDhl||'—'} • {anoDhl||'Sem tabela'}</p>
-<div className="space-y-2 text-sm">{[['Frete internacional',totaisDhl?.frete],['Combustível',totaisDhl?.temFuel?totaisDhl.fuel:undefined]].map(([k,v])=><div key={String(k)} className="flex justify-between border-b border-blue-950 pb-2"><strong>{k}</strong><strong>{typeof v==='number'?usdDhl(v):'—'}</strong></div>)}
+<div className="space-y-2 text-sm">{[['Frete internacional bruto',totaisDhl?.freteBruto],['Desconto aplicado',totaisDhl?-totaisDhl.desconto:undefined],['Frete líquido',totaisDhl?.frete],['Combustível',totaisDhl?.temFuel?totaisDhl.fuel:undefined]].map(([k,v])=><div key={String(k)} className="flex justify-between border-b border-blue-950 pb-2"><strong>{k}</strong><strong>{typeof v==='number'?usdDhl(v):'—'}</strong></div>)}
 {totaisDhl?.fuelLinhas.map(x=><div key={x.nome} className="flex justify-between pl-3 text-xs text-slate-400"><span>+ Sobre {x.nome}</span><span>{usdDhl(x.valor)}</span></div>)}
 {[['Sobretaxas',totaisDhl?.taxa],['Serviços opcionais',totaisDhl?.opcional],['Outros adicionais',validoNumDhl(adicionaisFuelDhl)&&validoNumDhl(adicionaisSemFuelDhl)?num(adicionaisFuelDhl)+num(adicionaisSemFuelDhl):undefined]].map(([k,v])=><div key={String(k)} className="flex justify-between border-b border-blue-950 py-2"><span>{k}</span><strong>{typeof v==='number'?usdDhl(v):'—'}</strong></div>)}</div>
-<div className="mt-4 border-t border-slate-700 pt-4"><p className="text-sm font-medium text-slate-300">TOTAL DE COMPRA ESTIMADO</p><p className="text-3xl font-black text-emerald-300">{totaisDhl?.total!=null?usdDhl(totaisDhl.total):'—'}</p>{dhlFx&&fxValido&&totaisDhl?.total!=null&&<p className="text-sm">{br(totaisDhl.total*dhlFx.valor)} • PTAX da coleta</p>}</div>
+<div className="mt-4 border-t border-slate-700 pt-4"><p className="text-sm font-medium text-slate-300">{demandaOk?'TOTAL DE COMPRA ESTIMADO':'TOTAL PARCIAL — DEMANDA A CONFIRMAR'}</p><p className="text-3xl font-black text-emerald-300">{totaisDhl?.total!=null?usdDhl(totaisDhl.total):'—'}</p>{dhlFx&&fxValido&&totaisDhl?.total!=null&&<p className="text-sm">{br(totaisDhl.total*dhlFx.valor)} • PTAX da coleta</p>}</div>
 <p className="mt-3 text-xs text-slate-400">Atualização instantânea ao preencher os campos. Não representa preço confirmado via API.</p>{precisaValorDhl&&<p className="text-xs text-amber-300">Preencha os valores dos serviços selecionados.</p>}
 </div></div>
 {modoPreco==='CONSULTA'&&<button className={btn} onClick={()=>{setModoPreco('TABELA');setErros([])}}>Usar cálculo automático DHL</button>}
 {totaisDhl&&!dimensoesValidasDhl&&<p className="text-xs text-amber-300">Estimativa pelo peso informado. Complete as dimensões antes de transferir.</p>}
-{totaisDhl&&!totaisDhl.descontoOk&&<p className="text-xs text-amber-300">Preço público sem desconto confirmado. Informe o desconto acima.</p>}
+{totaisDhl&&!demandaOk&&<p className="text-xs text-amber-300">Sobretaxa de demanda não confirmada para esta rota/data; total parcial. Informe a taxa antes de transferir.</p>}{totaisDhl&&!totaisDhl.descontoOk&&<p className="text-xs text-amber-300">Preço público sem desconto confirmado. Informe o desconto acima.</p>}
 {totaisDhl?.total!=null&&!dhlFx&&!fxLoading&&<label className="block text-xs">PTAX provisória para simulação (não autoriza emissão)<input className={cx} value={ptaxProvisoria} onChange={e=>setPtaxProvisoria(e.target.value)} inputMode="decimal"/>{num(ptaxProvisoria)>0&&Number.isFinite(num(ptaxProvisoria))&&<strong className="mt-1 block">{br(totaisDhl.total*num(ptaxProvisoria))} • câmbio provisório</strong>}</label>}
 </section>
 <details className={panel}><summary className="cursor-pointer font-semibold text-slate-300">Consulta via API DHL / FedEx (opcional)</summary><div className="mt-3 grid gap-3 md:grid-cols-2"><label>Transportadora<select className={cx} value={carrier} onChange={e=>setCarrier(e.target.value)}><option value="AMBAS">DHL e FedEx</option><option>DHL</option><option value="FEDEX">FedEx</option></select></label>
