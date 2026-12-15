@@ -7,7 +7,12 @@ import { formatarEntradaTaxaBR, formatarEntradaValorBR, numeroValorBR } from '@/
 
 
 // HC_OBSERVACOES_DHL_V1: condições comerciais, sem expor custos de compra negociados.
-const OBSERVACOES_DHL_PADRAO = "Valores sujeitos à confirmação do peso real, peso volumétrico (C x L x A / 5.000), dimensões e características de cada volume na conferência da DHL.\nPodem incidir sobretaxas de combustível, demanda, coleta ou entrega em área remota, endereço residencial e correção de endereço, conforme rota e condições vigentes.\nManuseio adicional: dimensões excedentes, embalagem irregular, peso elevado, sobrepeso e volumes não empilháveis, quando aplicáveis. A partir de 01/01/2027, a referência do novo tarifário para dimensão é maior lado acima de 100 cm ou segundo maior lado acima de 80 cm; por peso real, entre 25 e 70 kg; sobrepeso acima de 70 kg. Para embarques anteriores, consultar as regras vigentes.\nMercadorias perigosas, baterias de lítio, gelo seco e outros produtos sujeitos a manuseio especial dependem de aceitação e poderão gerar custos adicionais.\nConforme a operação, poderão incidir despesas de entrega de documentos, desembaraço, armazenagem, DTA, despacho de exportação, anuências, licenças, impostos, antecipação de tributos e serviços administrativos.\nSeguro, GoGreen Plus e demais serviços opcionais serão considerados conforme contratação e condições aplicáveis.\nValores adicionais não discriminados nesta proposta poderão ser apurados após a coleta, conferência ou desembaraço, conforme efetiva incidência e condições comerciais aplicáveis. Encargos já incluídos na composição da cotação não serão cobrados em duplicidade."
+const OBSERVACOES_DHL_PADRAO_ANTERIOR = "Valores sujeitos à confirmação do peso real, peso volumétrico (C x L x A / 5.000), dimensões e características de cada volume na conferência da DHL.\nPodem incidir sobretaxas de combustível, demanda, coleta ou entrega em área remota, endereço residencial e correção de endereço, conforme rota e condições vigentes.\nManuseio adicional: dimensões excedentes, embalagem irregular, peso elevado, sobrepeso e volumes não empilháveis, quando aplicáveis. A partir de 01/01/2027, a referência do novo tarifário para dimensão é maior lado acima de 100 cm ou segundo maior lado acima de 80 cm; por peso real, entre 25 e 70 kg; sobrepeso acima de 70 kg. Para embarques anteriores, consultar as regras vigentes.\nMercadorias perigosas, baterias de lítio, gelo seco e outros produtos sujeitos a manuseio especial dependem de aceitação e poderão gerar custos adicionais.\nConforme a operação, poderão incidir despesas de entrega de documentos, desembaraço, armazenagem, DTA, despacho de exportação, anuências, licenças, impostos, antecipação de tributos e serviços administrativos.\nSeguro, GoGreen Plus e demais serviços opcionais serão considerados conforme contratação e condições aplicáveis.\nValores adicionais não discriminados nesta proposta poderão ser apurados após a coleta, conferência ou desembaraço, conforme efetiva incidência e condições comerciais aplicáveis. Encargos já incluídos na composição da cotação não serão cobrados em duplicidade."
+const OBSERVACOES_DHL_PADRAO = "Tarifas adicionais de referência DHL em USD, aplicáveis a partir de 01/01/2027, somente quando incidentes. Embarques anteriores seguem as condições vigentes na coleta.\nManuseio adicional por dimensão: USD 24,00 por peça (maior lado acima de 100 cm ou segundo maior lado acima de 80 cm).\nManuseio adicional por embalagem irregular: USD 24,00 por peça.\nManuseio adicional por peso: USD 24,00 por peça com peso real entre 25 e 70 kg.\nSobrepeso: USD 120,00 por peça com peso real acima de 70 kg. As taxas de manuseio por dimensão, embalagem e peso não se aplicam a peças já sujeitas à taxa de sobrepeso.\nVolume não empilhável: USD 370,50 por peça.\nÁrea remota (tarifa geral): USD 0,65/kg, mínimo USD 31,50, por coleta ou entrega aplicável. Outras modalidades podem ter valores distintos.\nEndereço residencial: USD 6,50; correção de endereço: USD 18,50; alteração de conta no faturamento: USD 16,00 por remessa.\nReembalagem: USD 6,00 por pacote; coleta dedicada: USD 0,65/kg, mínimo USD 38,00.\nCarga perigosa: USD 130,00; baterias de lítio: USD 8,00; gelo seco: USD 16,00; quantidade em exceção (DGR): USD 13,00 por remessa, mediante aceitação e quando aplicável.\nEntrega de documentos (ED): USD 60,00 (referência publicada); desembaraço formal: USD 190,00; DTA administrativo: USD 74,00; remoção DTA: USD 7,50/kg.\nDespacho de exportação (DU-E): USD 33,00; anuência express: USD 55,00; licença de importação: USD 76,00; habilitação Radar: USD 12,00.\nSingle Clearance: USD 13,50; processamento de liberação: USD 4,50; Post Clearance Modification: USD 77,50; Clearance Paperwork: USD 74,50, por remessa quando aplicável.\nReversão de impostos e taxas (DTP): 2% sobre encargos fiscais, mínimo USD 21,00. Antecipação de tributos: 2%, mínimo USD 23,50, quando aplicável.\nCombustível, demanda, armazenagem, impostos, seguro, GoGreen Plus e demais serviços: conforme rota, contratação e tarifas vigentes.\nPeso faturável sujeito à conferência DHL: maior entre peso real e volumétrico de cada peça (C x L x A / 5.000). Valores de referência sujeitos à confirmação da incidência, vigência e condições comerciais da HC. Não haverá duplicidade de encargos já incluídos na cotação."
+
+function normalizarObservacoesDhl(valor: unknown): string {
+  return typeof valor === 'string' && valor.trim() && valor.trim() !== OBSERVACOES_DHL_PADRAO_ANTERIOR.trim() ? valor : OBSERVACOES_DHL_PADRAO
+}
 
 type ModeloCotacao = 'DHL_IMPORTACAO_FORMAL' | 'FEDEX_EXPORTACAO'
 
@@ -165,7 +170,7 @@ export default function EmissorCotacaoHC({
     impostosDestino: '',
     descricaoMercadoria: cotacao?.descricao_mercadoria || '',
     observacoesComerciais: cotacao?.observacoes || '',
-    observacoesDhl: typeof objetoSeguro(objetoSeguro(cotacao?.dados_emissor)?.form)?.observacoesDhl === 'string' ? objetoSeguro(objetoSeguro(cotacao?.dados_emissor)?.form).observacoesDhl : OBSERVACOES_DHL_PADRAO,
+    observacoesDhl: normalizarObservacoesDhl(objetoSeguro(objetoSeguro(cotacao?.dados_emissor)?.form)?.observacoesDhl),
   })
 
   function atualizar(campo: keyof FormEmissor, valor: string | boolean) {
@@ -558,6 +563,25 @@ export default function EmissorCotacaoHC({
       rodapeInseridoNaPaginaAtual = true
     }
 
+    // Tópicos em largura integral, com recuo curto e quebra de página.
+    function topicoPdf(texto: string) {
+      doc.setFont('helvetica', 'normal')
+      doc.setFontSize(9)
+      const linhas = doc.splitTextToSize(texto, 174) as string[]
+      if (!linhas.length) return
+      novaPagina(6)
+      for (let i = 0; i < linhas.length; i++) {
+        novaPagina(5)
+        doc.setFont('helvetica', 'normal')
+        doc.setFontSize(9)
+        doc.setTextColor(15, 23, 42)
+        if (i === 0) doc.text('•', 15, y)
+        doc.text(linhas[i], 19, y)
+        y += 4.2
+      }
+      y += 1.5
+    }
+
     function valor(label: string, numeroValor: any) {
       novaPagina(7)
       doc.setTextColor(15, 23, 42)
@@ -678,10 +702,10 @@ export default function EmissorCotacaoHC({
     info('Observações comerciais', form.observacoesComerciais || cotacao?.observacoes || '-')
 
     if (cotacaoDhl) {
-      const linhasDhl = (form.observacoesDhl.trim() || OBSERVACOES_DHL_PADRAO).split(/\r?\n/).map(linha => linha.trim()).filter(Boolean)
+      const linhasDhl = normalizarObservacoesDhl(form.observacoesDhl).split(/\r?\n/).map(linha => linha.trim()).filter(Boolean)
       secao('OBSERVAÇÕES - TARIFAS ADICIONAIS DHL')
       for (const linha of linhasDhl) {
-        info('•', linha)
+        topicoPdf(linha)
       }
     }
 
