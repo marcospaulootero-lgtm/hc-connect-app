@@ -693,6 +693,48 @@ export default function NovaCotacaoManualPage() {
     carregarCotacaoParaEdicao()
   }, [cotacaoFonteId, cotacaoDuplicandoId])
 
+  // HC_SIMULADOR_FRETES_V1: importa somente informações comerciais, não o custo interno.
+  useEffect(() => {
+    if (cotacaoFonteId || searchParams.get('simulador') !== '1') return
+    try {
+      const raw = sessionStorage.getItem('hc_simulador_cotacao_v1')
+      if (!raw) return
+      const d = JSON.parse(raw)
+      if (d.versao !== 1 || !['DHL','FEDEX'].includes(d.transportadora) ||
+          !SERVICOS_TRANSPORTADORAS_COTACAO.includes(d.servico) ||
+          !Array.isArray(d.volumes) || !d.volumes.length ||
+          !Number.isFinite(Number(d.vendaUSD)) || Number(d.vendaUSD) <= 0) return
+      setModelo(d.transportadora as ModeloCotacao)
+      setForm(atual => ({
+        ...atual,
+        transportadora: d.transportadora,
+        servico: d.servico,
+        origem: String(d.origem || ''),
+        destino: String(d.destino || ''),
+        empresa_solicitante: String(d.empresa || ''),
+        descricao_mercadoria: String(d.descricao || ''),
+        incoterm: String(d.incoterm || 'DAP'),
+        transito: String(d.transito || ''),
+        moeda: String(d.moeda || 'USD'),
+        valor_mercadoria: String(d.valorMercadoria || ''),
+        semSeguro: true,
+        observacoes: ['Serviço: ' + String(d.servicoCarrier || ''), 'Previsão de coleta: ' + String(d.coleta || '')].join('\n'),
+        observacoesFedex: String(d.coleta || '') >= '2027-01-04' ? OBSERVACOES_FEDEX_2027 : OBSERVACOES_FEDEX_2026,
+      }))
+      setVolumes(d.volumes.map((v:any) => ({
+        quantidade: String(v.quantidade || '1'),
+        comprimento_cm: String(v.comprimento_cm || ''),
+        largura_cm: String(v.largura_cm || ''),
+        altura_cm: String(v.altura_cm || ''),
+        peso_kg: String(v.peso_kg || ''),
+      })))
+      setItensEnvio([{...novoItemServicoEnvioCotacao('Frete Internacional', 'USD'), valor: Number(d.vendaUSD).toFixed(2).replace('.',','), observacao: 'Valor comercial originado no simulador'}])
+      sessionStorage.removeItem('hc_simulador_cotacao_v1')
+    } catch (error) {
+      console.error('Falha ao importar dados do simulador:', error)
+    }
+  }, [cotacaoFonteId, searchParams])
+
   const volumesCalculados = useMemo(() => {
     return volumes.map((volume, index) => {
       const quantidade = Math.max(numero(volume.quantidade), 1)
