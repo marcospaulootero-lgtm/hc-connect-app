@@ -352,6 +352,18 @@ function normalizarObservacoesDhl(valor: unknown): string {
   return typeof valor === 'string' && valor.trim() && valor.trim() !== OBSERVACOES_DHL_PADRAO_ANTERIOR.trim() ? valor : OBSERVACOES_DHL_PADRAO
 }
 
+
+// HC_OBSERVACOES_FEDEX_V1 — guias públicos Brasil, páginas 23 a 28.
+const OBSERVACOES_FEDEX_2026 = "Tarifas adicionais públicas FedEx Brasil 2026, em USD, vigência geral 05/01/2026. Aplicáveis somente quando incidentes, conforme serviço, rota e data de embarque.\nManuseio adicional - dimensão: USD 80,00 por pacote. Critérios: lado maior acima de 121 cm, segundo lado acima de 76 cm, comprimento + 2 x largura + 2 x altura acima do limite publicado (226 cm / 105 polegadas: medidas divergentes no guia, confirmar com a FedEx), ou volume cúbico acima de 169.901 cm³. Peso mínimo faturável 18 kg (critérios atualizados em 12/01/2026).\nManuseio adicional - peso real acima de 25 kg: USD 15,00 por pacote. Embalagem não padronizada (madeira, metal, plástico, cilindros, etc.): USD 15,00 por pacote.\nExcesso de tamanho: USD 95,00 por pacote, se comprimento acima de 243 cm, comprimento + circunferência acima de 330 cm, volume cúbico acima de 283.168 cm³ ou peso real acima de 50 kg. Confirmar peso mínimo e regras de incidência combinada com a FedEx.\nPacote não autorizado: USD 280,00 por pacote, quando ultrapassar 274 cm no maior lado, 419 cm de comprimento + circunferência ou 68 kg reais. Aceitação sujeita à FedEx.\nFreight: dimensão acima de 157 cm no maior lado: USD 105,00 por unidade de carga/palete; não empilhável: USD 225,00 por unidade de carga/palete.\nCarga não autorizada: USD 460,00 por unidade de carga/palete quando ultrapassar 302 cm no maior lado, 762 cm de comprimento + circunferência ou 1.995 kg reais. A carga pode ser recusada; a taxa não garante aceitação.\nColeta/entrega internacional fora da área (CEP): camada A USD 4,00 por remessa; camada B USD 37,00 ou USD 1,00/kg, o maior; camada C USD 45,00 ou USD 1,00/kg, o maior.\nCorreção de endereço: USD 22,00; cobrança sem conta válida: USD 22,00; serviço aos sábados: USD 62,00 por remessa.\nCobrança de terceiros (quando aplicável): 3,50% do custo total da remessa.\nCarga perigosa acessível: USD 150,00 ou USD 2,00/kg, o maior; inacessível: USD 122,00 ou USD 2,00/kg, o maior. Gelo seco: USD 9,00; flores/plantas: USD 20,00 por remessa. Sujeitos à aceitação.\nInternational Broker Select (seleção de despachante): USD 15,00 por remessa ou USD 2,00/kg, o maior, quando incidente.\nAssinatura direta/adulto: USD 6,00; indireta: USD 3,00 por pacote.\nValor declarado para transporte: USD 1,20 por USD 100 declarados, com franquia dos primeiros USD 100 ou USD 20/kg, o maior, sujeito aos limites do serviço.\nPriority Alert: pacote/remessa USD 32,00 ou USD 1,50/kg; Freight USD 225,00 ou USD 0,60/kg, o maior em cada caso.\nPriority Alert Plus: pacote/remessa USD 40,00 ou USD 1,60/kg; Freight USD 295,00 ou USD 0,70/kg, o maior em cada caso.\nOn-Demand Care: pacote/remessa USD 140,00 ou USD 6,00/kg; Freight USD 550,00 ou USD 1,40/kg, o maior em cada caso.\nCombustível (atualização semanal), alta temporada, impostos, armazenagem e serviços auxiliares de liberação (Ancillaries): conforme tarifas vigentes, país e efetiva incidência. Não há valor universal de desembaraço no guia.\nPeso e dimensões sujeitos à conferência da FedEx; valores públicos de referência, sem acréscimo automático ao total ALL IN. Condições de repasse conforme proposta da HC; não haverá cobrança duplicada de encargos já incluídos."
+const OBSERVACOES_FEDEX_2027 = "Tarifas adicionais públicas FedEx Brasil 2027, em USD, vigência geral 04/01/2027. Aplicáveis somente quando incidentes, conforme serviço, rota e data de embarque.\nManuseio adicional - dimensão: USD 85,00 por remessa. Critérios: lado maior acima de 121 cm, segundo lado acima de 76 cm, comprimento + 2 x largura + 2 x altura acima do limite publicado (226 cm / 105 polegadas: medidas divergentes no guia, confirmar com a FedEx), ou volume cúbico acima de 169.901 cm³. Peso mínimo faturável 18 kg; a partir de 18/01/2027, 23 kg conforme novo guia.\nManuseio adicional - peso real acima de 25 kg: USD 16,00 por remessa. Embalagem não padronizada (madeira, metal, plástico, cilindros, etc.): USD 16,00 por remessa.\nExcesso de tamanho: USD 100,00 por remessa, se comprimento acima de 243 cm, comprimento + circunferência acima de 330 cm, volume cúbico acima de 283.168 cm³ ou peso real acima de 50 kg. Confirmar peso mínimo e regras de incidência combinada com a FedEx.\nPacote não autorizado: USD 280,00 por remessa, quando ultrapassar 274 cm no maior lado, 419 cm de comprimento + circunferência ou 68 kg reais. Aceitação sujeita à FedEx.\nFreight: dimensão acima de 157 cm no maior lado: USD 110,00 por unidade de carga/palete; não empilhável: USD 236,00 por unidade de carga/palete.\nCarga não autorizada: USD 460,00 por unidade de carga/palete quando ultrapassar 302 cm no maior lado, 762 cm de comprimento + circunferência ou 1.995 kg reais. A carga pode ser recusada; a taxa não garante aceitação.\nColeta/entrega internacional fora da área (CEP): camada A USD 4,35 por remessa; camada B USD 38,50 ou USD 1,00/kg, o maior; camada C USD 48,00 ou USD 1,00/kg, o maior.\nCorreção de endereço: USD 23,00; cobrança sem conta válida: USD 23,00; serviço aos sábados: USD 65,00 por remessa.\nCobrança de terceiros (quando aplicável): 4,00% do custo total da remessa.\nCarga perigosa acessível: USD 158,00 ou USD 2,00/kg, o maior; inacessível: USD 130,00 ou USD 2,00/kg, o maior. Gelo seco: USD 10,00; flores/plantas: USD 21,00 por remessa. Sujeitos à aceitação.\nInternational Broker Select (seleção de despachante): USD 55,00 por remessa, quando incidente.\nAssinatura direta/adulto: USD 7,00; indireta: USD 4,00 por remessa.\nValor declarado para transporte: USD 1,20 por USD 100 declarados, com franquia dos primeiros USD 100 ou USD 20/kg, o maior, sujeito aos limites do serviço.\nPriority Alert: pacote/remessa USD 35,00 ou USD 1,50/kg; Freight USD 240,00 ou USD 0,60/kg, o maior em cada caso.\nPriority Alert Plus: pacote/remessa USD 42,00 ou USD 1,60/kg; Freight USD 310,00 ou USD 0,70/kg, o maior em cada caso.\nOn-Demand Care: pacote/remessa USD 147,00 ou USD 7,00/kg; Freight USD 580,00 ou USD 1,40/kg, o maior em cada caso.\nA partir de 18/01/2027: documentação em papel USD 25,00 por remessa; entrega residencial USD 5,00 por remessa ou USD 100,00 por unidade de carga, conforme modalidade.\nCombustível (atualização semanal), alta temporada, impostos, armazenagem e serviços auxiliares de liberação (Ancillaries): conforme tarifas vigentes, país e efetiva incidência. Não há valor universal de desembaraço no guia.\nPeso e dimensões sujeitos à conferência da FedEx; valores públicos de referência, sem acréscimo automático ao total ALL IN. Condições de repasse conforme proposta da HC; não haverá cobrança duplicada de encargos já incluídos."
+function padraoObservacoesFedex(): string {
+  const hoje = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  return hoje >= '2027-01-04' ? OBSERVACOES_FEDEX_2027 : OBSERVACOES_FEDEX_2026
+}
+function normalizarObservacoesFedex(valor: unknown): string {
+  return typeof valor === 'string' && valor.trim() ? valor : padraoObservacoesFedex()
+}
+
 const INCOTERMS_COTACAO = ['EXW', 'FCA', 'FAS', 'FOB', 'CFR', 'CIF', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP']
 const INCOTERMS_MARITIMOS = ['FOB', 'CFR', 'CIF', 'FAS', 'EXW', 'FCA', 'CPT', 'CIP', 'DAP', 'DPU', 'DDP']
 
@@ -497,6 +509,7 @@ export default function NovaCotacaoManualPage() {
     observacoes: '',
     condicoesFormal: CONDICOES_IMPORTACAO_FORMAL.join('\n'),
     observacoesDhl: OBSERVACOES_DHL_PADRAO,
+    observacoesFedex: padraoObservacoesFedex(),
   })
 
   const [volumes, setVolumes] = useState<VolumeCotacao[]>([
@@ -529,6 +542,7 @@ export default function NovaCotacaoManualPage() {
     .toUpperCase()
 
   const cotacaoDhl = !ehMaritimo && /\bDHL\b/i.test(String(form.transportadora || ''))
+  const cotacaoFedex = !ehMaritimo && /\bFEDEX\b/i.test(String(form.transportadora || ''))
   const seguroFedexUpsAtivo =
     transportadoraSeguro.includes('FEDEX') ||
     transportadoraSeguro.includes('UPS')
@@ -586,6 +600,7 @@ export default function NovaCotacaoManualPage() {
           condicoesFormal: typeof dadosEmissor.form.condicoesFormal === 'string'
             ? dadosEmissor.form.condicoesFormal : CONDICOES_IMPORTACAO_FORMAL.join('\n'),
           observacoesDhl: normalizarObservacoesDhl(dadosEmissor.form.observacoesDhl),
+          observacoesFedex: normalizarObservacoesFedex(dadosEmissor.form.observacoesFedex),
         }))
 
         if (Array.isArray(dadosEmissor.itensEnvio) && dadosEmissor.itensEnvio.length > 0) {
@@ -1391,6 +1406,12 @@ const totaisAgenteMoedaTela = useMemo(() => {
       for (const linha of linhasDhl) {
         topicoPdf(linha)
       }
+    }
+
+    if (cotacaoFedex) {
+      const linhasFedex = normalizarObservacoesFedex(form.observacoesFedex).split(/\r?\n/).map(linha => linha.trim()).filter(Boolean)
+      secao('OBSERVAÇÕES - TARIFAS ADICIONAIS FEDEX')
+      for (const linha of linhasFedex) topicoPdf(linha)
     }
 
     inserirRodapePdf()
@@ -2365,6 +2386,19 @@ const totaisAgenteMoedaTela = useMemo(() => {
                 <p className="mt-2 text-xs text-slate-400">Edite, remova ou acrescente condições, uma por linha. O PDF utilizará o texto salvo nesta cotação.</p>
               </div>
             ) : null}
+            {cotacaoFedex && (
+              <div className="mt-4 rounded-2xl border border-purple-500/50 bg-purple-950/20 p-4">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-black text-purple-200">Observações - Tarifas adicionais FedEx</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="rounded-lg border border-purple-700 px-3 py-1 text-xs font-bold text-purple-200" onClick={() => atualizarCampo('observacoesFedex', OBSERVACOES_FEDEX_2026)}>Carregar padrão 2026</button>
+                    <button type="button" className="rounded-lg border border-purple-700 px-3 py-1 text-xs font-bold text-purple-200" onClick={() => atualizarCampo('observacoesFedex', OBSERVACOES_FEDEX_2027)}>Carregar padrão 2027</button>
+                  </div>
+                </div>
+                <textarea aria-label="Observações - Tarifas adicionais FedEx" value={form.observacoesFedex} onChange={e => atualizarCampo('observacoesFedex', e.target.value)} className="min-h-[260px] w-full rounded-lg border border-purple-800 bg-slate-950 p-3 text-sm text-slate-200" />
+                <p className="mt-2 text-xs text-slate-400">Selecione o ano conforme a coleta prevista. O padrão inicial segue a data atual (2027 a partir de 04/01). Os botões substituem o texto; edite os valores e condições antes de gerar o PDF. Não altera o total ALL IN. Campo vazio utiliza o padrão vigente.</p>
+              </div>
+            )}
             {cotacaoDhl && (
               <div className="mt-4 rounded-2xl border border-amber-500/50 bg-amber-950/20 p-4">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
