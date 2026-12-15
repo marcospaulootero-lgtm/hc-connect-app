@@ -718,7 +718,7 @@ export default function NovaCotacaoManualPage() {
         moeda: String(d.moeda || 'USD'),
         valor_mercadoria: String(d.valorMercadoria || ''),
         semSeguro: true,
-        observacoes: ['Serviço: ' + String(d.servicoCarrier || ''), 'Previsão de coleta: ' + String(d.coleta || '')].join('\n'),
+        observacoes: ['Serviço: ' + String(d.servicoCarrier || ''), 'Previsão de coleta: ' + String(d.coleta || ''), d.rotaOrigem ? 'Local de origem: ' + String(d.rotaOrigem) : '', d.rotaDestino ? 'Local de destino: ' + String(d.rotaDestino) : ''].filter(Boolean).join('\n'),
         observacoesFedex: String(d.coleta || '') >= '2027-01-04' ? OBSERVACOES_FEDEX_2027 : OBSERVACOES_FEDEX_2026,
       }))
       setVolumes(d.volumes.map((v:any) => ({
