@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { fetchAutenticado } from '@/lib/fetchAutenticado'
+import { DHL_PUBLICO_2026, FONTE_DHL_PUBLICO_2026 } from '@/lib/dhlPublico2026'
 
 type Endereco={countryCode:string;cityName:string;postalCode:string;stateOrProvinceCode:string}
 type Volume={quantidade:string;comprimento_cm:string;largura_cm:string;altura_cm:string;peso_kg:string}
@@ -79,6 +80,13 @@ const [cliente,setCliente]=useState('')
 const [descricao,setDescricao]=useState('')
 const [assinatura,setAssinatura]=useState('')
 const [tabelaDhl,setTabelaDhl]=useState<TabelaDhl|null>(null)
+const [descontoPublicoImp,setDescontoPublicoImp]=useState('')
+const [descontoPublicoExp,setDescontoPublicoExp]=useState('')
+const [confirmarEstimativa,setConfirmarEstimativa]=useState(false)
+const tabelaEfetiva=tabelaDhl&&data>=tabelaDhl.inicio&&data<=tabelaDhl.fim?tabelaDhl:data.startsWith('2026-')?DHL_PUBLICO_2026 as TabelaDhl:null
+const usandoPublica=!!tabelaEfetiva&&tabelaEfetiva!==tabelaDhl
+const descontoPublico=origem.countryCode==='BR'?descontoPublicoExp:descontoPublicoImp
+useEffect(()=>{setConfirmarEstimativa(false)},[data,origem.countryCode,destino.countryCode,descontoPublico])
 const [combustivelDhl,setCombustivelDhl]=useState('')
 const [modoCombustivel,setModoCombustivel]=useState<'AUTO'|'MANUAL'>('AUTO')
 const [fuelOficial,setFuelOficial]=useState<CombustivelOficial|null>(null)
@@ -111,19 +119,19 @@ async function importarTabela(e:React.ChangeEvent<HTMLInputElement>){
   setTabelaDhl(t);setErros([])
  }catch(e:any){setErros([e.message||'Não foi possível ler o tarifário.'])}
 }
-const assinaturaAtual=JSON.stringify({origem,destino,data,volumes,valorMercadoria,moedaMercadoria,tipo,documento,carrier,incoterm,anoTabela:tabelaDhl?.ano,combustivelDhl,modoCombustivel,fuelInicio:fuelOficial?.inicio,fuelFim:fuelOficial?.fim,adicionaisFuelDhl,adicionaisSemFuelDhl})
+const assinaturaAtual=JSON.stringify({origem,destino,data,volumes,valorMercadoria,moedaMercadoria,tipo,documento,carrier,incoterm,anoTabela:tabelaEfetiva?.ano,usandoPublica,descontoPublico,combustivelDhl,modoCombustivel,fuelInicio:fuelOficial?.inicio,fuelFim:fuelOficial?.fim,adicionaisFuelDhl,adicionaisSemFuelDhl})
 const valido=assinatura===assinaturaAtual
 const t=valido?tarifas.find(x=>x.id===selecionada):undefined
 const peso=volumes.reduce((a,v)=>a+(num(v.quantidade)||0)*(num(v.peso_kg)||0),0)
 const cubado=volumes.reduce((a,v)=>a+(num(v.quantidade)||0)*(num(v.comprimento_cm)||0)*(num(v.largura_cm)||0)*(num(v.altura_cm)||0)/5000,0)
-const taxado=Math.ceil(volumes.reduce((a,v)=>a+(num(v.quantidade)||0)*Math.max(num(v.peso_kg)||0,(num(v.comprimento_cm)||0)*(num(v.largura_cm)||0)*(num(v.altura_cm)||0)/5000),0)*2)/2
+const taxado=Math.ceil(volumes.reduce((a,v)=>a+(num(v.quantidade)||0)*Math.ceil((Math.max(num(v.peso_kg)||0,(num(v.comprimento_cm)||0)*(num(v.largura_cm)||0)*(num(v.altura_cm)||0)/5000)-1e-9)*2)/2,0)*2)/2
 const cambioCompra=t?.transportadora==='DHL'?dhlFx?.valor:num(fedexFx)
 const vendaCambio=vendaFx?vendaFx.valor*1.03:0
 const custo=t&&Number.isFinite(num(extra))&&num(extra)>=0?(t.total+num(extra))*(t.moeda==='BRL'?1:(cambioCompra||0)):0
 const m=num(margem)
 const vendaBRL=custo>0&&m>=0&&m<100?custo/(1-m/100):0
 const vendaUSD=vendaCambio>0?Math.ceil(vendaBRL/vendaCambio*100)/100:0
-const pronto=!!t&&t.ambiente!=='teste'&&custo>0&&vendaUSD>0&&(t.moeda==='BRL'||!!cambioCompra&&cambioCompra>0)
+const pronto=!!t&&(!t.id.startsWith('DHL-TABELA')||!usandoPublica||confirmarEstimativa)&&t.ambiente!=='teste'&&custo>0&&vendaUSD>0&&(t.moeda==='BRL'||!!cambioCompra&&cambioCompra>0)
 function validar(){
 if(!origem.cityName.trim()||!destino.cityName.trim()||(origem.countryCode==='BR')===(destino.countryCode==='BR'))throw Error('Informe origem e destino internacionais, com uma das pontas no Brasil.')
 if(!data||data<hoje())throw Error('Informe data de coleta não anterior a hoje.')
@@ -158,10 +166,10 @@ setErros(msgs)
 }catch(e:any){setErros([e.message||'Falha na consulta.'])}finally{setLoading(false)}
 }
 async function consultarTabela(){
- setErros([]);setLoading(true);setTarifas([]);setSelecionada('');setAssinatura('');setDhlFx(null);setVendaFx(null);setDetalheTabela(null);setExtra('0')
+ setErros([]);setLoading(true);setTarifas([]);setSelecionada('');setAssinatura('');setDhlFx(null);setVendaFx(null);setDetalheTabela(null);setExtra('0');setConfirmarEstimativa(false)
  try{
   validar()
-  const tab=tabelaDhl
+  const tab=tabelaEfetiva
   if(!tab)throw Error('Importe o arquivo privado do tarifário DHL.')
   if(data<tab.inicio||data>tab.fim)throw Error('Tarifário '+tab.ano+' não cobre a data de coleta. Selecione uma data de sua vigência ou importe a tabela correta.')
   if(modoCombustivel==='AUTO'&&(fuelLoading||!fuelOficial||fuelOficial.dataColeta!==data||data<fuelOficial.inicio||data>fuelOficial.fim))throw Error('Aguarde ou atualize o combustível oficial para esta coleta. Se não publicado, use o modo manual apenas como estimativa.')
@@ -171,8 +179,10 @@ async function consultarTabela(){
   const zona=tab.zonas[pais]
   if(!zona)throw Error('País não localizado no zoneamento do arquivo.')
   if(peso>3000||taxado>3000||volumes.some(v=>num(v.peso_kg)>1000||Math.max(num(v.comprimento_cm),num(v.largura_cm),num(v.altura_cm))>300))throw Error('Limites DHL excedidos ou remessa exige consulta especial.')
-  const bruto=volumes.reduce((a,v)=>a+num(v.quantidade)*Math.max(num(v.peso_kg),num(v.comprimento_cm)*num(v.largura_cm)*num(v.altura_cm)/5000),0)
-  const f=freteTabelaDhl(tab,dir,zona,bruto,documento)
+  const bruto=taxado
+  const fBase=freteTabelaDhl(tab,dir,zona,bruto,documento)
+  if(usandoPublica&&(!descontoPublico.trim()||!Number.isFinite(num(descontoPublico))||num(descontoPublico)<0||num(descontoPublico)>=100))throw Error('Informe o desconto comercial confirmado da conta para esta operação (0 a menos de 100%).')
+  const f={...fBase,frete:usandoPublica?Math.round(fBase.frete*(1-num(descontoPublico)/100)*100)/100:fBase.frete}
   const alertas:string[]=[]
   if(tab.ano===2027){
    let dimensao=0,manuseio=0,sobrepeso=0
@@ -187,7 +197,7 @@ async function consultarTabela(){
   const adicionais=num(adicionaisFuelDhl)+num(adicionaisSemFuelDhl)
   const total=Math.round((f.frete+fuel+adicionais)*100)/100
   setDetalheTabela({zona,peso:f.peso,frete:f.frete,fuel,adicionais,ano:tab.ano,total,alertas})
-  setTarifas([{id:'DHL-TABELA',transportadora:'DHL',servico:dir==='IMP'?'IMPORT EXPRESS WORLDWIDE':'EXPRESS WORLDWIDE',moeda:'USD',total,prazo:'A confirmar',entrega:'',ambiente:'tarifário estimado'}])
+  setTarifas([{id:'DHL-TABELA',transportadora:'DHL',servico:dir==='IMP'?'IMPORT EXPRESS WORLDWIDE':'EXPRESS WORLDWIDE',moeda:'USD',total,prazo:'A confirmar',entrega:'',ambiente:usandoPublica?'tarifa pública com desconto — estimativa':'tarifário negociado estimado'}])
   setSelecionada('DHL-TABELA');setAssinatura(assinaturaAtual)
   try{await cambio()}catch(e:any){setErros([e.message||'PTAX indisponível; valor em USD permanece calculado.'])}
  }catch(e:any){setErros([e.message||'Erro no cálculo tarifário.'])}finally{setLoading(false)}
@@ -217,7 +227,7 @@ return <main className="min-h-screen space-y-4 p-4 text-white md:p-6">
 <section className={panel}><h2 className="text-lg font-black text-amber-300">DHL • Cálculo pelo tarifário (sem API DHL)</h2>
 <p className="mt-1 text-xs text-slate-400">Importe o arquivo JSON privado da HC. Os preços negociados ficam na memória desta página, não no GitHub. Reimporte após recarregar. Cálculo de frete base por país, peso e vigência, sem reaplicar desconto.</p>
 <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-<label>Tarifário privado JSON<input type="file" accept=".json,application/json" className={cx} onChange={importarTabela}/><span className="text-xs text-emerald-300">{tabelaDhl?'Tabela '+tabelaDhl.ano+' carregada':'Nenhuma tabela carregada'}</span></label>
+<div className="space-y-2"><label>Tarifário privado JSON (opcional para 2026)<input type="file" accept=".json,application/json" className={cx} onChange={importarTabela}/></label><p className="text-xs text-emerald-300">{usandoPublica?'Guia público DHL 2026 carregado automaticamente':tabelaEfetiva?'Tabela negociada '+tabelaEfetiva.ano+' carregada':'Nenhuma tabela válida para a coleta'}</p>{usandoPublica&&<><a href={FONTE_DHL_PUBLICO_2026} target="_blank" rel="noreferrer" className="text-xs text-sky-300 underline">Guia público DHL 2026 — páginas 23 a 28</a><label className="block text-xs">Desconto confirmado de importação (%)<input className={cx} inputMode="decimal" value={descontoPublicoImp} onChange={e=>setDescontoPublicoImp(e.target.value)}/></label><label className="block text-xs">Desconto confirmado de exportação (%)<input className={cx} inputMode="decimal" value={descontoPublicoExp} onChange={e=>setDescontoPublicoExp(e.target.value)}/></label><p className="text-xs text-amber-300">Referência pública com desconto informado, não preço de conta confirmado. A tabela privada válida tem prioridade e já contém descontos.</p></>}</div>
 <div className="space-y-2"><label className="block">Combustível DHL (%)<select className={cx} value={modoCombustivel} onChange={e=>{setModoCombustivel(e.target.value as 'AUTO'|'MANUAL');setCombustivelDhl('');setFuelOficial(null);setFuelErro('');setAssinatura('')}}><option value="AUTO">Automático — fonte DHL</option><option value="MANUAL">Manual — estimativa</option></select></label>
 <input aria-label="Percentual de combustível DHL" className={cx} inputMode="decimal" readOnly={modoCombustivel==='AUTO'} placeholder={fuelLoading?'Consultando DHL...':'Percentual'} value={combustivelDhl} onChange={e=>setCombustivelDhl(e.target.value)}/>
 {modoCombustivel==='AUTO'?<><button type="button" className="text-xs font-bold text-sky-300 disabled:opacity-50" disabled={fuelLoading} onClick={()=>{setAssinatura('');setFuelRefresh(v=>v+1)}}>Atualizar combustível DHL</button>{fuelOficial&&fuelOficial.dataColeta===data&&<p className="text-xs text-emerald-300">Vigência: {fuelOficial.inicio.split('-').reverse().join('/')} a {fuelOficial.fim.split('-').reverse().join('/')} • fonte oficial</p>}{fuelErro&&<p className="text-xs text-amber-300">{fuelErro}</p>}</>:<p className="text-xs text-amber-300">Percentual manual: estimativa, não confirmado na fonte.</p>}
@@ -225,8 +235,9 @@ return <main className="min-h-screen space-y-4 p-4 text-white md:p-6">
 <label>Adicionais sujeitos a combustível (USD)<input className={cx} inputMode="decimal" value={adicionaisFuelDhl} onChange={e=>setAdicionaisFuelDhl(e.target.value)}/></label>
 <label>Adicionais não sujeitos a combustível (USD)<input className={cx} inputMode="decimal" value={adicionaisSemFuelDhl} onChange={e=>setAdicionaisSemFuelDhl(e.target.value)}/></label>
 </div><p className="mt-2 text-xs text-slate-400">Combustível consultado automaticamente pela data de coleta (ou informado manualmente), sobre frete + adicionais elegíveis. Confirme CEP/área remota, seguro, ED, impostos e demais serviços. Não valida disponibilidade nem prazo.</p>
-<button className={btn+' mt-3'} disabled={loading||!tabelaDhl||(modoCombustivel==='AUTO'&&(fuelLoading||!fuelOficial||fuelOficial.dataColeta!==data))} onClick={consultarTabela}>{loading?'Calculando...':'Calcular pelo tarifário DHL'}</button>
+<button className={btn+' mt-3'} disabled={loading||!tabelaEfetiva||(modoCombustivel==='AUTO'&&(fuelLoading||!fuelOficial||fuelOficial.dataColeta!==data))} onClick={consultarTabela}>{loading?'Calculando...':'Calcular pelo tarifário DHL'}</button>
 {valido&&detalheTabela&&<div className="mt-4 rounded-xl border border-amber-800 bg-slate-950 p-4"><p className="text-sm font-bold">Tarifário {detalheTabela.ano} • Zona {detalheTabela.zona} • Peso faturável estimado {detalheTabela.peso} kg</p><div className="mt-3 grid gap-3 md:grid-cols-4">{[['Frete negociado',detalheTabela.frete],['Combustível',detalheTabela.fuel],['Adicionais',detalheTabela.adicionais],['Total estimado',detalheTabela.total]].map(([k,v])=><div key={String(k)}><p className="text-xs text-slate-400">{k}</p><strong>{br(Number(v),'USD')}</strong></div>)}</div>{detalheTabela.alertas.map(a=><p key={a} className="mt-2 text-xs text-amber-300">{a}</p>)}{!dhlFx&&<label className="mt-3 block text-xs">PTAX provisória para simulação (não autoriza emissão)<input className={cx} value={ptaxProvisoria} onChange={e=>setPtaxProvisoria(e.target.value)} inputMode="decimal" placeholder="R$/USD"/>{num(ptaxProvisoria)>0&&Number.isFinite(num(ptaxProvisoria))&&<strong className="mt-1 block">Compra estimada: {br(detalheTabela.total*num(ptaxProvisoria))} • câmbio provisório</strong>}</label>}</div>}
+{valido&&detalheTabela&&usandoPublica&&<label className="mt-3 flex items-center gap-2 text-sm text-amber-200"><input type="checkbox" checked={confirmarEstimativa} onChange={e=>setConfirmarEstimativa(e.target.checked)}/> Conferi o desconto e os adicionais; autorizo transferir a estimativa para revisão no emissor.</label>}
 </section>
 <details className={panel}><summary className="cursor-pointer font-bold">Alternativa: importar valor consultado no site (manual)</summary><div className="mt-3 grid gap-3 md:grid-cols-4"><label>Transportadora<select className={cx} value={manualCarrier} onChange={e=>setManualCarrier(e.target.value)}><option>DHL</option><option value="FEDEX">FedEx</option></select></label><label>Serviço<input className={cx} value={manualServico} onChange={e=>setManualServico(e.target.value)}/></label><label>Compra total<input className={cx} inputMode="decimal" value={manualTotal} onChange={e=>setManualTotal(e.target.value)}/></label><label>Moeda<select className={cx} value={manualMoeda} onChange={e=>setManualMoeda(e.target.value)}><option>USD</option><option>BRL</option></select></label></div><button className={btn+' mt-3'} disabled={loading} onClick={()=>consultar(true)}>Usar valor informado</button></details>
 {erros.map((e,i)=><p key={i} className="rounded-lg border border-amber-700 bg-amber-950/40 p-3 text-sm text-amber-200">{e}</p>)}
