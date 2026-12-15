@@ -77,8 +77,10 @@ if(!Number.isFinite(num(valorMercadoria))||num(valorMercadoria)<0)throw Error('V
 async function cambio(){
 const [a,b]=await Promise.all([fetch('/api/cambio-bacen?data='+encodeURIComponent(data),{cache:'no-store'}),fetch('/api/cambio-bacen?data='+hoje(),{cache:'no-store'})])
 const [j,k]=await Promise.all([a.json(),b.json()])
-setDhlFx(a.ok?j.ptax_dhl_mes_anterior||null:null);setVendaFx(b.ok?k.dolar_venda_dia||null:null)
-if(!a.ok||!b.ok)throw Error('Uma das consultas de PTAX não está disponível. Para coleta em mês futuro, o fechamento anterior pode ainda não existir.')
+const mesFechado=data.slice(0,7)<=hoje().slice(0,7)
+setDhlFx(a.ok&&mesFechado?j.ptax_dhl_mes_anterior||null:null);setVendaFx(b.ok?k.dolar_venda_dia||null:null)
+if(!mesFechado)throw Error('O mês anterior à coleta ainda não encerrou. A PTAX definitiva de compra DHL ainda não existe; não será estimada como definitiva.')
+if(!a.ok||!b.ok)throw Error('Uma das consultas de PTAX não está disponível.')
 }
 async function consultar(manual=false){
 setErros([]);setLoading(true);setTarifas([]);setSelecionada('');setAssinatura('');setDhlFx(null);setVendaFx(null)
@@ -101,7 +103,7 @@ setErros(msgs)
 function transferir(){
 if(!pronto||!t)return
 const servico=(origem.countryCode==='BR'?'EXPORTAÇÃO ':'IMPORTAÇÃO ')+(tipo==='FORMAL'?'FORMAL':'COURIER')
-const payload={versao:1,transportadora:t.transportadora,servico,origem:countryName(origem.countryCode),destino:countryName(destino.countryCode),incoterm,empresa:cliente,descricao,moeda:moedaMercadoria,valorMercadoria,volumes,transito:t.prazo&&/^\d+$/.test(t.prazo)?t.prazo+' dias':t.prazo,coleta:data,servicoCarrier:t.servico,vendaUSD:vendaUSD.toFixed(2)}
+const payload={versao:1,transportadora:t.transportadora,servico,origem:countryName(origem.countryCode),destino:countryName(destino.countryCode),incoterm,empresa:cliente,descricao,moeda:moedaMercadoria,valorMercadoria,volumes,transito:t.prazo&&/^\d+$/.test(t.prazo)?t.prazo+' dias':t.prazo,coleta:data,rotaOrigem:[origem.cityName,origem.stateOrProvinceCode,origem.postalCode].filter(Boolean).join(' / '),rotaDestino:[destino.cityName,destino.stateOrProvinceCode,destino.postalCode].filter(Boolean).join(' / '),servicoCarrier:t.servico,vendaUSD:vendaUSD.toFixed(2)}
 try{sessionStorage.setItem('hc_simulador_cotacao_v1',JSON.stringify(payload));router.push('/admin/cotacoes/nova?simulador=1')}catch{setErros(['Não foi possível transferir os dados nesta sessão.'])}
 }
 return <main className="min-h-screen space-y-4 p-4 text-white md:p-6">
