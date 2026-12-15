@@ -655,6 +655,13 @@ function MenuContent({
           badge={Number(notificacoes?.embarqueDireto || 0)}
         />
         <MenuItem
+          href="/admin/simulador-fretes"
+          label="Simulador de Fretes"
+          descricao="DHL, FedEx e câmbio"
+          icon="🧮"
+          pathname={pathname}
+        />
+        <MenuItem
           href="/admin/cotacoes"
           label="Cotações"
           descricao="Pedidos e aprovações"
