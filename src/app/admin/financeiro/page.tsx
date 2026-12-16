@@ -987,7 +987,29 @@ export default function FinanceiroPage() {
 
   function processoEmContestacao(item: any) {
     const vinculo = vinculoTransportadoraDoProcesso(item)
-    return normalizarBusca(vinculo?.status_lancamento).includes('CONTEST')
+    if (normalizarBusca(vinculo?.status_lancamento).includes('CONTEST')) return true
+    // HC_IMPOSTO_CONTESTACAO_FINANCEIRO_V1: qualquer fatura DHL/FedEx do AWB (frete ou imposto) contestada por inteiro.
+    return vinculosDoAwbProcesso(item).some((v: any) => {
+      if (normalizarBusca(v?.status_lancamento).includes('CANCEL')) return false
+      return normalizarBusca(v?.status_lancamento).includes('CONTEST') || v?.fatura_contestada_inteira === true
+    })
+  }
+
+  function vinculosDoAwbProcesso(item: any) {
+    const awb = normalizarAwbContestacao(item?.awb)
+    if (!awb) return []
+    return vinculosTransportadorasFinanceiro.filter((v: any) => normalizarAwbContestacao(v?.awb) === awb)
+  }
+
+  // HC_IMPOSTO_CONTESTACAO_FINANCEIRO_V1: o AWB tem fatura de IMPOSTOS da transportadora e a cobrança
+  // ao cliente não cobre os custos (profit negativo) = imposto ainda não repassado ao cliente.
+  function impostoNaoCobradoProcesso(item: any) {
+    const fatImposto = vinculosDoAwbProcesso(item).find((v: any) =>
+      normalizarBusca(v?.tipo_lancamento) === 'IMPOSTOS' && !normalizarBusca(v?.status_lancamento).includes('CANCEL')
+    )
+    if (!fatImposto) return null
+    if (Number(item?.valor_compra || 0) <= 0) return null
+    return calcularProfit(item) < 0 ? fatImposto : null
   }
 
   // HC_PDF_COBRANCA_CLIENTE_V1: PDF para enviar ao cliente com as faturas em aberto/atraso do filtro atual.
@@ -1499,12 +1521,38 @@ export default function FinanceiroPage() {
     ])
   }
 
+  // HC_IMPOSTO_CONTESTACAO_FINANCEIRO_V1: a fatura DHL/FedEx contestada como um todo (sem AWB específico
+  // em contestação) deixa os processos dela EM CONTESTAÇÃO. Só leitura: não altera dados do processo.
+  async function anexarSituacaoFaturasTransportadoras(itens: any[]) {
+    const ids = Array.from(new Set((itens || []).map((i: any) => String(i?.fatura_transportadora_id || '')).filter(Boolean)))
+    if (!ids.length) return itens || []
+    const contestadas = new Set<string>()
+    const comAwbContestado = new Set<string>()
+    for (let i = 0; i < ids.length; i += 150) {
+      const lote = ids.slice(i, i + 150)
+      const [fat, itc] = await Promise.all([
+        supabase.from('faturas_transportadoras').select('id, situacao, status_contestacao, data_pagamento').in('id', lote),
+        supabase.from('faturas_transportadoras_itens').select('fatura_transportadora_id').in('fatura_transportadora_id', lote).ilike('status_lancamento', '%CONTEST%'),
+      ])
+      ;(fat.data || []).forEach((ft: any) => {
+        const situacao = normalizarBusca(ft?.situacao)
+        const paga = !!ft?.data_pagamento || situacao.includes('PAGO') || situacao.includes('PAGA') || situacao.includes('BAIXADO')
+        if (!paga && (situacao.includes('CONTEST') || normalizarBusca(ft?.status_contestacao).includes('CONTEST'))) contestadas.add(String(ft.id))
+      })
+      ;(itc.data || []).forEach((it: any) => comAwbContestado.add(String(it.fatura_transportadora_id)))
+    }
+    return (itens || []).map((item: any) => {
+      const id = String(item?.fatura_transportadora_id || '')
+      return { ...item, fatura_contestada_inteira: contestadas.has(id) && !comAwbContestado.has(id) }
+    })
+  }
+
   async function carregarContestacoesAbertasProcessos() {
     if (abaPrincipal !== 'PROCESSOS') return
 
     const { data, error } = await supabase
       .from('faturas_transportadoras_itens')
-      .select('id, fatura_transportadora_id, transportadora, numero_fatura, awb, status_lancamento, observacao')
+      .select('id, fatura_transportadora_id, transportadora, numero_fatura, awb, status_lancamento, observacao, tipo_lancamento')
       .ilike('status_lancamento', '%CONTEST%')
       .limit(500)
 
@@ -1513,7 +1561,7 @@ export default function FinanceiroPage() {
       return
     }
 
-    mesclarVinculosTransportadoras(data || [])
+    mesclarVinculosTransportadoras(await anexarSituacaoFaturasTransportadoras(data || []))
   }
 
   async function carregarVinculosAwbsVisiveis(awbs: string[]) {
@@ -1525,7 +1573,7 @@ export default function FinanceiroPage() {
 
     const { data, error } = await supabase
       .from('faturas_transportadoras_itens')
-      .select('id, fatura_transportadora_id, transportadora, numero_fatura, awb, status_lancamento, observacao')
+      .select('id, fatura_transportadora_id, transportadora, numero_fatura, awb, status_lancamento, observacao, tipo_lancamento')
       .in('awb', lista)
 
     if (error) {
@@ -1533,7 +1581,7 @@ export default function FinanceiroPage() {
       return
     }
 
-    mesclarVinculosTransportadoras(data || [])
+    mesclarVinculosTransportadoras(await anexarSituacaoFaturasTransportadoras(data || []))
   }
 
   async function alternarContestacaoProcesso(item: any) {
@@ -8881,7 +8929,21 @@ export default function FinanceiroPage() {
                           <Td>{profit === null ? <span className="text-gray-400 font-black">AGUARDANDO CUSTO</span> : <span className={profit >= 0 ? 'text-green-600 font-black' : 'text-red-600 font-black'}>{moeda(profit)}</span>}</Td>
                           <Td>{normalizarData(item.vencimento_cobranca) || '-'}</Td>
                           <Td>{dataRecebimentoProcesso(item) || '-'}</Td>
-                          <Td><Badge texto={cobranca} classe={badgeStatus(cobranca)} /></Td>
+                          <Td>
+                            <Badge texto={cobranca} classe={badgeStatus(cobranca)} />
+                            {(() => {
+                              const fatImposto = impostoNaoCobradoProcesso(item)
+                              if (!fatImposto) return null
+                              return (
+                                <div
+                                  className="mt-1 inline-flex rounded-lg border border-red-300 bg-red-50 px-2 py-1 text-[10px] font-black text-red-700"
+                                  title={'A fatura de impostos ' + (fatImposto.numero_fatura || '') + ' da ' + (fatImposto.transportadora || 'transportadora') + ' foi lançada como custo, mas a cobrança ao cliente não cobre esse valor.'}
+                                >
+                                  ⚠ IMPOSTO NÃO COBRADO{fatImposto.numero_fatura ? ' • ' + fatImposto.numero_fatura : ''}
+                                </div>
+                              )
+                            })()}
+                          </Td>
                           <Td>
                             <div className="flex flex-wrap gap-2">
                               <button onClick={() => editar(item)} className="bg-blue-50 text-blue-600 border border-blue-200 px-3 py-2 rounded-lg hover:bg-blue-100 font-bold">✎</button>

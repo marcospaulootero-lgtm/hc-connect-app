@@ -74,6 +74,17 @@ type ItemConciliado = {
   item: ItemFaturaConciliacao
   processo: ProcessoFinanceiroConciliacao | null
   recebido: boolean
+  valorCliente: number // HC_CONCILIACAO_IMPOSTO_CLIENTE_V1: frete (valor_cobranca) ou, em fatura de imposto, o imposto cobrado do cliente
+  impostoNaoFaturado?: boolean
+}
+
+// HC_CONCILIACAO_IMPOSTO_CLIENTE_V1: imposto cobrado do cliente no processo (fatura complementar/itens de imposto).
+type ImpostoClienteAwb = {
+  faturado: boolean
+  pago: boolean
+  soAnexo: boolean
+  valor: number
+  faturas: string[]
 }
 
 type ResumoConciliacao = {
@@ -2155,6 +2166,111 @@ export default function FaturasTransportadorasPage() {
     }
   }, [itensConciliacao, financeirosPorAwb])
 
+  // HC_CONCILIACAO_IMPOSTO_CLIENTE_V1: para faturas de IMPOSTOS, busca se o imposto foi faturado e pago pelo cliente.
+  // O recebimento do frete NÃO cobre a fatura de impostos da transportadora.
+  const [impostoClientePorAwb, setImpostoClientePorAwb] = useState<Map<string, ImpostoClienteAwb>>(new Map())
+
+  useEffect(() => {
+    const awbs = Array.from(new Set(
+      itensConciliacao
+        .filter((item) => String(item.tipo_lancamento || '').toUpperCase() === 'IMPOSTOS' && !itemCanceladoNaFatura(item))
+        .map((item) => normalizarAwb(item.awb))
+        .filter(Boolean)
+    ))
+    if (!awbs.length) {
+      setImpostoClientePorAwb(new Map())
+      return
+    }
+
+    let ativo = true
+    ;(async () => {
+      try {
+        const embarques: any[] = []
+        for (let i = 0; i < awbs.length; i += 150) {
+          const { data, error } = await supabase.from('embarques').select('id, awb').in('awb', awbs.slice(i, i + 150))
+          if (error) throw error
+          embarques.push(...(data || []))
+        }
+        const ids = embarques.map((e) => e.id)
+        const faturasCli: any[] = []
+        const arquivos: any[] = []
+        for (let i = 0; i < ids.length; i += 150) {
+          const lote = ids.slice(i, i + 150)
+          const [fc, arq] = await Promise.all([
+            supabase.from('faturas').select('*').in('embarque_id', lote),
+            supabase.from('fatura_arquivos').select('*').in('embarque_id', lote),
+          ])
+          if (fc.error) throw fc.error
+          faturasCli.push(...(fc.data || []))
+          arquivos.push(...(arq.data || []))
+        }
+
+        const regexImposto = /IMPOST|TRIBUT|ICMS|DUTIES|TAXES|\bII\b|\bIPI\b/i
+        const numeroValor = (v: any) => {
+          if (typeof v === 'number') return v
+          const txt = String(v || '').trim()
+          if (!txt) return 0
+          return Number(txt.includes(',') ? txt.replace(/\./g, '').replace(',', '.') : txt) || 0
+        }
+        const valorImpostoFatura = (fc: any) => {
+          const tipo = String(fc.tipo_fatura || '').toUpperCase()
+          if (fc.fatura_complementar === true || tipo.includes('IMPOSTO')) return Math.max(numeroValor(fc.valor_total), 0.01)
+          if (numeroValor(fc.valor_impostos) > 0) return numeroValor(fc.valor_impostos)
+          let itens: any[] = []
+          if (Array.isArray(fc.itens_fatura)) itens = fc.itens_fatura
+          else if (typeof fc.itens_fatura === 'string') {
+            try { const p = JSON.parse(fc.itens_fatura); itens = Array.isArray(p) ? p : [] } catch {}
+          }
+          return itens
+            .filter((it: any) => regexImposto.test(String(it?.descricao || it?.servico || '')))
+            .reduce((acc: number, it: any) => acc + numeroValor(it?.valor_brl ?? it?.valor ?? it?.valor_original), 0)
+        }
+        const faturaPaga = (fc: any) => !!fc.data_pagamento || String(fc.status_pagamento || '').toUpperCase() === 'PAGO'
+
+        const mapa = new Map<string, ImpostoClienteAwb>()
+        embarques.forEach((e) => {
+          const awb = normalizarAwb(e.awb)
+          if (!awb) return
+          const atual = mapa.get(awb) || { faturado: false, pago: true, soAnexo: false, valor: 0, faturas: [] }
+          const doEmbarque = faturasCli.filter((fc) => fc.embarque_id === e.id)
+          const comImposto = doEmbarque
+            .filter((fc) => !String(fc.status_pagamento || '').toUpperCase().includes('CANCEL'))
+            .map((fc) => ({ fc, valor: valorImpostoFatura(fc) }))
+            .filter((x) => x.valor > 0)
+          comImposto.forEach(({ fc, valor }) => {
+            atual.faturado = true
+            atual.valor += valor >= 0.02 ? valor : 0
+            atual.pago = atual.pago && faturaPaga(fc)
+            atual.faturas.push(String(fc.numero_fatura || 's/nº'))
+          })
+          if (!comImposto.length) {
+            const idsFaturas = new Set(doEmbarque.map((fc) => fc.id))
+            const anexo = arquivos.some((arq) => {
+              if (arq.embarque_id !== e.id && !idsFaturas.has(arq.fatura_id)) return false
+              const texto = String((arq.tipo || '') + ' ' + (arq.nome || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase()
+              if (texto.includes('BOLETO') || texto.includes('RECIBO')) return false
+              return texto.includes('COMPLEMENTAR') || texto.includes('IMPOSTO')
+            })
+            if (anexo && !atual.faturado) {
+              atual.faturado = true
+              atual.soAnexo = true
+              atual.faturas.push('complementar anexada')
+            }
+          }
+          mapa.set(awb, atual)
+        })
+        mapa.forEach((info) => { if (!info.faturado) info.pago = false })
+        if (ativo) setImpostoClientePorAwb(mapa)
+      } catch (error) {
+        console.error('Não foi possível conferir os impostos cobrados dos clientes:', error)
+      }
+    })()
+
+    return () => {
+      ativo = false
+    }
+  }, [itensConciliacao])
+
   // HC_AWB_CANCELADO_FATURA_V1: AWB cancelado na fatura não entra na conciliação.
   async function cancelarAwbNaFatura(item: ItemFaturaConciliacao) {
     if (item.financeiro_embarque_id) {
@@ -2431,6 +2547,7 @@ export default function FaturasTransportadorasPage() {
     const todosItens = itensPorFatura.get(fatura.id) || []
     const itens = todosItens.filter((item) => !itemCanceladoNaFatura(item))
     const cancelados = todosItens.filter((item) => itemCanceladoNaFatura(item))
+    const faturaDeImposto = tipoFaturaTransportadora(fatura) === 'IMPOSTO'
 
     const detalhadosTodos: ItemConciliado[] = itens.map((item) => {
       const vinculado = item.financeiro_embarque_id
@@ -2440,10 +2557,26 @@ export default function FaturasTransportadorasPage() {
       const candidatos = financeirosPorAwb.get(normalizarAwb(item.awb)) || []
       const processo = vinculado || candidatos.find((registro) => !!registro.recebimento) || candidatos[0] || null
 
+      // HC_CONCILIACAO_IMPOSTO_CLIENTE_V1: em fatura de IMPOSTOS, só conta como recebido o imposto faturado e pago pelo cliente.
+      if (faturaDeImposto) {
+        const info = impostoClientePorAwb.get(normalizarAwb(item.awb))
+        const faturado = !!info?.faturado
+        const pago = faturado && (info!.soAnexo ? !!processo?.recebimento : info!.pago)
+        const valorCliente = faturado ? (info!.valor > 0 ? info!.valor : Number(item.valor_compra || 0)) : 0
+        return {
+          item,
+          processo,
+          recebido: !!processo && pago,
+          valorCliente,
+          impostoNaoFaturado: !!processo && !faturado,
+        }
+      }
+
       return {
         item,
         processo,
         recebido: !!processo?.recebimento,
+        valorCliente: Number(processo?.valor_cobranca || 0),
       }
     })
     // HC_CONTESTAR_AWB_SEM_PROCESSO_V1: AWB sem processo em contestação não é pendência de recebimento.
@@ -2458,11 +2591,11 @@ export default function FaturasTransportadorasPage() {
     const naoLocalizados = detalhados.filter((item) => !item.processo).length
     const pendentes = detalhados.filter((item) => !!item.processo && !item.recebido).length
     const valorRecebido = detalhados.reduce(
-      (acc, item) => acc + (item.recebido ? Number(item.processo?.valor_cobranca || 0) : 0),
+      (acc, item) => acc + (item.recebido ? item.valorCliente : 0),
       0
     )
     const valorPendente = detalhados.reduce(
-      (acc, item) => acc + (item.processo && !item.recebido ? Number(item.processo.valor_cobranca || 0) : 0),
+      (acc, item) => acc + (item.processo && !item.recebido ? item.valorCliente : 0),
       0
     )
     const totalFatura = Number(fatura.total || 0)
@@ -2565,7 +2698,7 @@ export default function FaturasTransportadorasPage() {
 
       return passaBusca && passaTransportadora && passaSituacao && passaArquivadas && passaPrazo && passaConciliacao
     })
-  }, [faturas, busca, filtroTransportadoras, filtroSituacoes, filtroArquivadas, filtroPrazo, filtroConciliacao, itensPorFatura, financeirosPorId, financeirosPorAwb, awbBusca, faturasDoAwbBusca])
+  }, [faturas, busca, filtroTransportadoras, filtroSituacoes, filtroArquivadas, filtroPrazo, filtroConciliacao, itensPorFatura, financeirosPorId, financeirosPorAwb, awbBusca, faturasDoAwbBusca, impostoClientePorAwb])
 
 
   const todasFiltradasSelecionadas =
@@ -2631,7 +2764,7 @@ export default function FaturasTransportadorasPage() {
       },
       geral: { qtd: ativas.length, saldo: somarSaldo(ativas), total: somarTotal(ativas) },
     }
-  }, [faturas, itensPorFatura, financeirosPorId, financeirosPorAwb])
+  }, [faturas, itensPorFatura, financeirosPorId, financeirosPorAwb, impostoClientePorAwb])
 
   return (
     <main className="w-full max-w-none p-6 lg:p-8 text-white">
@@ -3424,6 +3557,12 @@ export default function FaturasTransportadorasPage() {
                               <MiniResumo titulo="Cobertura da fatura" valor={`${conciliacao.cobertura.toFixed(1)}%`} destaque={conciliacao.coberturaSuficiente ? 'verde' : 'vermelho'} />
                             </div>
 
+                            {tipoFaturaTransportadora(item) === 'IMPOSTO' && conciliacao.totalItens > 0 ? (
+                              <div className="mt-4 rounded-xl border border-fuchsia-500/40 bg-fuchsia-500/10 p-3 text-xs font-bold text-fuchsia-200">
+                                Fatura de IMPOSTOS: o AWB só conta como recebido quando o imposto foi cobrado do cliente (fatura complementar ou itens de imposto) e pago. O recebimento do frete não cobre esta fatura.
+                              </div>
+                            ) : null}
+
                             {conciliacao.totalItens === 0 ? (
                               <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm font-bold text-amber-200">
                                 Esta fatura ainda não possui AWBs vinculados em faturas_transportadoras_itens. Não é possível validar se os clientes pagaram até os itens da fatura serem importados/vinculados.
@@ -3442,7 +3581,7 @@ export default function FaturasTransportadorasPage() {
                                     </tr>
                                   </thead>
                                   <tbody>
-                                    {conciliacao.itens.map(({ item: itemFatura, processo, recebido }) => (
+                                    {conciliacao.itens.map(({ item: itemFatura, processo, recebido, valorCliente, impostoNaoFaturado }) => (
                                       <tr key={itemFatura.id} className={'border-t border-blue-900/70 ' + (awbBusca && normalizarAwb(itemFatura.awb).includes(awbBusca) ? 'bg-yellow-500/15 outline outline-1 outline-yellow-500' : '')}>
                                         <td className="px-3 py-3 font-black text-blue-300">{itemFatura.awb || '-'}</td>
                                         <td className="px-3 py-3">
@@ -3466,8 +3605,15 @@ export default function FaturasTransportadorasPage() {
                                           })()}
                                         </td>
                                         <td className="px-3 py-3 text-right">{moeda(itemFatura.valor_compra)}</td>
-                                        <td className="px-3 py-3 text-right">{processo ? moeda(processo.valor_cobranca) : '-'}</td>
-                                        <td className="px-3 py-3">{processo ? dataBR(processo.recebimento) : '-'}</td>
+                                        <td className="px-3 py-3 text-right">
+                                          {!processo ? '-' : tipoFaturaTransportadora(item) === 'IMPOSTO' ? (
+                                            <span title={'Imposto cobrado do cliente' + (impostoClientePorAwb.get(normalizarAwb(itemFatura.awb))?.faturas.length ? ': ' + impostoClientePorAwb.get(normalizarAwb(itemFatura.awb))!.faturas.join(', ') : '')}>
+                                              {impostoNaoFaturado ? <span className="font-bold text-red-300">não cobrado</span> : moeda(valorCliente)}
+                                              <span className="block text-[10px] text-slate-400">imposto • frete {moeda(processo.valor_cobranca)}</span>
+                                            </span>
+                                          ) : moeda(valorCliente)}
+                                        </td>
+                                        <td className="px-3 py-3">{processo ? (tipoFaturaTransportadora(item) === 'IMPOSTO' && !recebido ? '-' : dataBR(processo.recebimento)) : '-'}</td>
                                         <td className="px-3 py-3">
                                           {awbEmContestacao(itemFatura) ? (
                                             <span className="inline-flex flex-wrap items-center gap-2">
@@ -3505,6 +3651,13 @@ export default function FaturasTransportadorasPage() {
                                                   Contestar
                                                 </button>
                                               )}
+                                            </span>
+                                          ) : impostoNaoFaturado ? (
+                                            <span className="inline-flex flex-wrap items-center gap-2">
+                                              <span className="rounded-full border border-red-500 bg-red-500/15 px-2 py-1 font-black text-red-300" title="O cliente pagou o frete, mas o imposto desta fatura ainda não foi cobrado dele (fatura complementar ou itens de imposto).">
+                                                IMPOSTO NÃO FATURADO AO CLIENTE
+                                              </span>
+                                              <button type="button" onClick={() => contestarAwbFatura(itemFatura)} className="rounded-lg border border-purple-500 px-2 py-1 text-xs font-bold text-purple-200 hover:bg-purple-900/40">Contestar</button>
                                             </span>
                                           ) : recebido ? (
                                             <span className="inline-flex flex-wrap items-center gap-2">
