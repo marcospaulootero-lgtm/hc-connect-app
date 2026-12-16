@@ -119,6 +119,19 @@ export async function POST(req: Request) {
   }
 }
 
+function dataColetaPelaTimelineSalva(eventos: any[]) {
+  const texto = (evento: any) => removerAcentos(String(evento?.status || '') + ' ' + String(evento?.descricao || ''))
+  const validos = eventos.filter((evento: any) => evento?.data_evento && !ehEntregue(texto(evento)))
+  const coleta = validos
+    .filter((evento: any) => ehColetado(texto(evento)))
+    .sort((a: any, b: any) => new Date(a.data_evento).getTime() - new Date(b.data_evento).getTime())[0]
+  if (coleta) return coleta.data_evento
+  const fisico = validos
+    .filter((evento: any) => ehMovimentoFisicoConfirmado(texto(evento)))
+    .sort((a: any, b: any) => new Date(a.data_evento).getTime() - new Date(b.data_evento).getTime())[0]
+  return fisico?.data_evento || null
+}
+
 async function rastrearDhlPelaTimelineSalva(
   embarque: any,
   awb: string,
@@ -302,8 +315,12 @@ async function rastrearDhlPelaTimelineSalva(
         eventoEscolhido?.data_evento ||
         new Date().toISOString(),
 
+      // HC_FALLBACK_COLETA_TIMELINE_V1: sem data gravada, usa o primeiro evento físico salvo
+      // (coleta/partida/processado), nunca o de entrega.
       dataColeta:
         embarque?.data_coleta ||
+        embarque?.data_envio ||
+        dataColetaPelaTimelineSalva(eventos) ||
         null,
 
       avisoValidacao:
