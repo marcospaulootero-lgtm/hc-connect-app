@@ -1,4 +1,6 @@
 // HC_FATURAMENTO_LOTE_COURIER_V1: uma fatura, N processos financeiros.
+import type { CambioSalvoLote, ServicoCalculadoLote } from '@/lib/faturaCourierCalculo'
+
 export type ItemLoteCourier = {
   embarque_id: string
   financeiro_id?: string
@@ -11,6 +13,11 @@ export type ItemLoteCourier = {
   valor_original: number
   valor_usd: 0
   taxa_conversao: 1
+  servicos?: ServicoCalculadoLote[]
+  cambio?: CambioSalvoLote
+  despachante?: string
+  pdf_linha_unica?: boolean
+  descricao_pdf?: string
 }
 export function ehFaturaLoteCourier(fatura: any): boolean {
   return fatura?.dados_cliente_faturamento?.hc_lote_courier === true

@@ -19,6 +19,7 @@ import { liberarRepasseParceiroAposRecibo } from '@/lib/liberarRepasseParceiro' 
 import StatusBadge from '@/components/StatusBadge'
 import CustoTransportadoraAwb from '@/components/admin/CustoTransportadoraAwb'
 import FaturamentoLoteCourier from '@/components/admin/FaturamentoLoteCourier' // HC_FATURAMENTO_LOTE_COURIER_V1
+import { SERVICOS_PADRAO_LOTE, taxaFinalLote } from '@/lib/faturaCourierCalculo'
 import { ehFaturaLoteCourier, faturaLoteDoEmbarque, rotuloAwbsLote } from '@/lib/faturamentoLoteCourier'
 import ImportarFichaCnpjEmissor from '@/components/admin/ImportarFichaCnpjEmissor' // HC_IMPORTAR_FICHA_CNPJ_EMISSOR_V1
 import { formatarEntradaTaxaBR, formatarEntradaValorBR, numeroValorBR } from '@/lib/valorContabil'
@@ -4460,7 +4461,7 @@ function conferirDocumentoManualHC(
     const base = moedaItem === 'EUR' ? numero(baseEur) : moedaItem === 'USD' ? numero(baseUsd) : taxaBaseMoedaAdicional(moedaItem)
     if (base <= 0) return 0
 
-    return base * (1 + numero(spreadValor) / 100)
+    return taxaFinalLote(base, numero(spreadValor), moedaItem)
   }
 
   function taxaConversaoItemFaturaFormatada(moedaItem: MoedaItemFatura) {
@@ -11102,7 +11103,7 @@ function conferirDocumentoManualHC(
       </div>
 
       {abaAtiva === 'LOTE_COURIER' ? (
-        <FaturamentoLoteCourier embarques={embarques} faturas={faturas} financeiros={financeiros} clientes={clientesFaturamento} usuariosPortal={usuariosPortal} contas={contasBancariasRecibo} carregando={carregandoDados} atualizar={carregar} notificar={enviarEmailClienteFatura} />
+        <FaturamentoLoteCourier embarques={embarques} faturas={faturas} financeiros={financeiros} clientes={clientesFaturamento} usuariosPortal={usuariosPortal} contas={contasBancariasRecibo} gerarQrPix={gerarQrCodePixBase64} carregarLogo={()=>carregarImagemBase64Pdf(['/HC-CONSULTORIA-TRANSPARENTE.png','/logo.png','/logo-hc.png','/hc-logo.png','/icon-512.png','/icon-192.png'])} carregando={carregandoDados} atualizar={carregar} notificar={enviarEmailClienteFatura} />
       ) : abaAtiva === 'EMISSOR' ? (
         <>
           {renderSeletorCentralEmissao()}
@@ -12290,29 +12291,7 @@ function novoItemFaturaAgente(): ItemFaturaAgente {
 }
 
 function itensPadraoFatura(): ItemFaturaServico[] {
-  return [
-    { id: 'valor_compra', descricao: 'VALOR DE COMPRA', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'area_remota', descricao: 'ÁREA REMOTA', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'manuseio_formal', descricao: 'MANUSEIO FORMAL', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'delivery_fee_doc', descricao: 'DELIVERY FEE DOC', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'desconto', descricao: 'DESCONTO', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'dgr', descricao: 'DGR', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'tarifa_carga_nao_empilhavel', descricao: 'TARIFA ADICIONAL P/ CARGA NÃO EMPILHÁVEL', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'dta', descricao: 'DTA', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'outras_taxas', descricao: 'OUTRAS TAXAS', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'due_dre', descricao: 'DUE / DRE', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'frete', descricao: 'FRETE', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'frete_fedex', descricao: 'FRETE FEDEX', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'handling', descricao: 'HANDLING', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'impostos', descricao: 'IMPOSTOS', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'impostos_brl', descricao: 'IMPOSTOS R$', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'divergencia_peso', descricao: 'DIVERGÊNCIA DE PESO', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'oversize_piece', descricao: 'OVERSIZE PIECE', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'seguro', descricao: 'SEGURO', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'taxa_alta_demanda', descricao: 'TAXA DE ALTA DEMANDA', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'entrega_fora_area', descricao: 'ENTREGA FORA DA ÁREA', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-    { id: 'coberta_nivel_b', descricao: 'COBERTA NÍVEL B', selecionado: false, valor_usd: '', valor_brl: '', observacao: '' },
-  ]
+  return SERVICOS_PADRAO_LOTE.map(([id,descricao])=>({id,descricao,selecionado:false,valor_usd:'',valor_brl:'',observacao:''}))
 }
 
 function dadosClienteFiscal(cliente: ClienteFaturamento) {
