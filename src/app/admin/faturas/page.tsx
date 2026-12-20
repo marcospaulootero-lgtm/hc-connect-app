@@ -11102,7 +11102,7 @@ function conferirDocumentoManualHC(
       </div>
 
       {abaAtiva === 'LOTE_COURIER' ? (
-        <FaturamentoLoteCourier embarques={embarques} faturas={faturas} financeiros={financeiros} clientes={clientesFaturamento} contas={contasBancariasRecibo} carregando={carregandoDados} atualizar={carregar} notificar={enviarEmailClienteFatura} />
+        <FaturamentoLoteCourier embarques={embarques} faturas={faturas} financeiros={financeiros} clientes={clientesFaturamento} usuariosPortal={usuariosPortal} contas={contasBancariasRecibo} carregando={carregandoDados} atualizar={carregar} notificar={enviarEmailClienteFatura} />
       ) : abaAtiva === 'EMISSOR' ? (
         <>
           {renderSeletorCentralEmissao()}

@@ -5,13 +5,14 @@ import { supabase } from '@/lib/supabaseClient'
 import { formatarEntradaValorBR, numeroValorBR } from '@/lib/valorContabil'
 import { liberarRepasseParceiroAposRecibo } from '@/lib/liberarRepasseParceiro'
 import {
-  awbLoteCourier, chaveLoteCourier, clienteConfereLote, ehEmbarqueCourier,
+  awbLoteCourier, chaveLoteCourier, clienteConfereLote, grupoOperacionalLote, ehEmbarqueCourier,
   ehFaturaLoteCourier, faturaLoteDoEmbarque, itensLoteCourier, totalLoteCentavos,
   type ItemLoteCourier,
 } from '@/lib/faturamentoLoteCourier'
 
 type Props = {
   embarques: any[]; faturas: any[]; financeiros: any[]; clientes: any[]
+  usuariosPortal: { id: string; nome?: string | null; email?: string | null }[]
   contas: { id: string; banco: string | null; nome_conta: string | null }[]
   carregando: boolean
   atualizar: () => Promise<void>
@@ -112,9 +113,10 @@ async function salvarPdfLote(blob: Blob, numero: string, recibo: boolean) {
   return supabase.storage.from('faturas').getPublicUrl(caminho).data.publicUrl
 }
 
-export default function FaturamentoLoteCourier({ embarques, faturas, financeiros, clientes, contas, carregando, atualizar, notificar }: Props) {
+export default function FaturamentoLoteCourier({ embarques, faturas, financeiros, clientes, usuariosPortal, contas, carregando, atualizar, notificar }: Props) {
   const [disponivel, setDisponivel] = useState<boolean | null>(null)
   const [clienteId, setClienteId] = useState('')
+  const [grupo, setGrupo] = useState('')
   const [busca, setBusca] = useState('')
   const [buscaLotes, setBuscaLotes] = useState('')
   const [selecionados, setSelecionados] = useState<Record<string, string>>({})
@@ -140,21 +142,33 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
   }, [])
 
   const cliente = clientes.find(c => String(c.id) === clienteId)
+  const grupos = useMemo(() => {
+    const map = new Map<string, { label: string; n: number }>()
+    for (const e of embarques) {
+      const g = grupoOperacionalLote(e)
+      if (!g || !ehEmbarqueCourier(e) || !awbLoteCourier(e.awb) || e.faturado || e.pago ||
+        faturas.some(f => String(f.embarque_id || '') === String(e.id)) || faturaLoteDoEmbarque(faturas, e.id)) continue
+      const u = usuariosPortal.find(u => u.id === e.usuario_id)
+      const info = map.get(g) || {label: e.cliente_final?.trim() || u?.nome || u?.email || 'Login ' + String(e.usuario_id).slice(-8), n: 0}
+      info.n++; map.set(g, info)
+    }
+    return Array.from(map, ([id, info]) => ({id, ...info})).sort((a,b) => a.label.localeCompare(b.label))
+  }, [embarques, faturas, usuariosPortal])
   const candidatos = useMemo(() => {
-    if (!cliente) return []
-    return embarques.filter(e => ehEmbarqueCourier(e) && clienteConfereLote(e, cliente) && !!awbLoteCourier(e.awb))
+    if (!cliente || !grupo) return []
+    return embarques.filter(e => ehEmbarqueCourier(e) && grupoOperacionalLote(e) === grupo && !!awbLoteCourier(e.awb))
       .map(e => {
         const fins = dadosFinanceiro(e, financeiros)
         const fin = fins[0]
         const jaFaturado = faturas.some(f => String(f.embarque_id || '') === String(e.id)) || !!faturaLoteDoEmbarque(faturas, e.id)
-        const motivo = jaFaturado ? 'Já faturado' : fins.length > 1 ? 'Financeiro duplicado' :
+        const motivo = jaFaturado || e.faturado || e.pago ? 'Já faturado' : fins.length > 1 ? 'Financeiro duplicado' :
           /FORMAL|AGENTE|MAR[IÍ]TIM|A[EÉ]REO/.test(chaveLoteCourier(fin?.servico)) ? 'Financeiro formal' :
           fin?.recebimento || fin?.recebimento_cliente || fin?.data_recebimento || fin?.data_pagamento ? 'Já recebido' :
           fin?.fatura || fin?.numero_fatura ? 'Número de fatura já lançado' :
           fin?.embarque_id && String(fin.embarque_id) !== String(e.id) ? 'Vínculo financeiro divergente' : ''
         return { e, fin, motivo }
       })
-  }, [embarques, faturas, financeiros, cliente])
+  }, [embarques, faturas, financeiros, cliente, grupo])
   const lista = candidatos.filter(({ e }) => chaveLoteCourier([e.awb,e.transportadora,e.referencia_cliente,e.cliente_final].join(' ')).includes(chaveLoteCourier(busca)))
   const marcados = candidatos.filter(({ e }) => Object.prototype.hasOwnProperty.call(selecionados, String(e.id)))
   const valores = marcados.map(({ e }) => Math.round(numeroValorBR(selecionados[String(e.id)]) * 100) / 100)
@@ -182,7 +196,7 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
         moeda: 'BRL', valor_brl: valores[i], valor_original: valores[i], valor_usd: 0, taxa_conversao: 1,
       })).sort((a,b) => a.embarque_id.localeCompare(b.embarque_id))
       if (new Set(itens.map(i => awbLoteCourier(i.awb))).size !== itens.length) throw new Error('Há AWBs repetidos na seleção.')
-      if (!confirm(`Emitir uma única fatura para ${itens.length} AWBs de ${cliente.nome_empresa}, total ${dinheiro(total)}? Confira todos os valores em BRL.`)) return
+      if (!confirm(`Emitir uma única fatura para ${itens.length} AWBs do grupo "${grupos.find(g => g.id === grupo)?.label || grupo}", em nome fiscal de "${cliente.nome_empresa}", total ${dinheiro(total)}? Confirme que ambos correspondem ao mesmo cliente e confira os valores em BRL.`)) return
       const pdf = await pdfLote({ numero: numero.trim(), cliente, itens, vencimento, observacoes })
       const url = await salvarPdfLote(pdf, numero.trim(), false)
       const { data, error } = await supabase.rpc('hc_fatura_lote_courier_emitir', {
@@ -248,9 +262,15 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
         {disponivel === null && <p className="text-slate-400 mb-4">Verificando banco de dados...</p>}
         {erro && <p role="alert" className="mb-4 rounded-xl border border-red-700 bg-red-950/40 p-3 text-red-200">{erro}</p>}
         {mensagem && <p role="status" className="mb-4 rounded-xl border border-emerald-700 bg-emerald-950/40 p-3 text-emerald-200">{mensagem}</p>}
-        <div className="grid sm:grid-cols-2 gap-4 mb-4">
+        <div className="grid sm:grid-cols-3 gap-4 mb-4">
+          <label className="block text-sm font-bold">Cliente dos embarques
+            <select value={grupo} disabled={ocupado} onChange={e => { setGrupo(e.target.value); setSelecionados({}); setBusca(''); setVisivel(false) }} className={campo + ' mt-1'}>
+              <option value="">Selecione os embarques</option>
+              {grupos.map(g => <option key={g.id} value={g.id}>{g.label} ({g.n} AWBs)</option>)}
+            </select>
+          </label>
           <label className="block text-sm font-bold">Cliente de faturamento
-            <select value={clienteId} disabled={ocupado} onChange={e => { setClienteId(e.target.value); setSelecionados({}); setBusca('') }} className={campo + ' mt-1'}>
+            <select value={clienteId} disabled={ocupado} onChange={e => { setClienteId(e.target.value); setSelecionados({}); setBusca(''); setVisivel(false) }} className={campo + ' mt-1'}>
               <option value="">Selecione o cliente</option>
               {clientes.map(c => <option key={c.id} value={c.id}>{c.nome_empresa}</option>)}
             </select>
@@ -259,7 +279,8 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
             <input className={campo + ' mt-1'} placeholder="AWB, transportadora ou referência" value={busca} onChange={e => setBusca(e.target.value)} />
           </label>
         </div>
-        {cliente && <div className="overflow-x-auto max-h-[470px] rounded-xl border border-blue-900">
+        {cliente && grupo && candidatos.some(({e}) => !clienteConfereLote(e, cliente)) && <p className="mb-3 text-sm text-amber-300">Os nomes operacional e fiscal podem ser diferentes. Confirme que são o mesmo cliente antes de emitir e habilitar a visibilidade no portal.</p>}
+        {cliente && grupo && <div className="overflow-x-auto max-h-[470px] rounded-xl border border-blue-900">
           <table className="w-full text-sm text-left">
             <thead className="sticky top-0 bg-[#10223c] text-slate-300"><tr>
               <th className="p-3">Selecionar</th><th className="p-3">AWB</th><th className="p-3">Transportadora</th><th className="p-3">Referência</th><th className="p-3">Valor BRL</th><th className="p-3">Situação</th>
@@ -274,7 +295,7 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
               </tr>
             })}</tbody>
           </table>
-          {!lista.length && <p className="p-5 text-slate-400">Nenhum AWB Courier deste cadastro fiscal encontrado.</p>}
+          {!lista.length && <p className="p-5 text-slate-400">Nenhum AWB Courier deste grupo encontrado.</p>}
         </div>}
         <div className="mt-5 grid sm:grid-cols-3 gap-3">
           <label className="text-sm font-bold">Número da fatura<input className={campo + ' mt-1'} value={numero} disabled={ocupado} onChange={e => setNumero(e.target.value)} /></label>

@@ -35,6 +35,11 @@ export function clienteConfereLote(e: any, cliente: any): boolean {
   return idFiscal ? idFiscal === String(cliente?.id || '') :
     !!chaveLoteCourier(e?.cliente_final) && chaveLoteCourier(e?.cliente_final) === chaveLoteCourier(cliente?.nome_empresa)
 }
+// Nome operacional, ou o login comum para registros sem nome. Nunca agrupar por nome fiscal presumido.
+export function grupoOperacionalLote(e: any): string {
+  const nome = chaveLoteCourier(e?.cliente_final)
+  return nome ? 'NOME:' + nome : e?.usuario_id ? 'LOGIN:' + String(e.usuario_id) : ''
+}
 export function totalLoteCentavos(valores: number[]): number {
   return valores.reduce((soma, valor) => soma + Math.round(valor * 100), 0)
 }
