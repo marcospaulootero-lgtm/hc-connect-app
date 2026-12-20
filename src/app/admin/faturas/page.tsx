@@ -18,6 +18,8 @@ import { supabase } from '@/lib/supabaseClient'
 import { liberarRepasseParceiroAposRecibo } from '@/lib/liberarRepasseParceiro' // HC_LIBERAR_REPASSE_NO_RECIBO_V1
 import StatusBadge from '@/components/StatusBadge'
 import CustoTransportadoraAwb from '@/components/admin/CustoTransportadoraAwb'
+import FaturamentoLoteCourier from '@/components/admin/FaturamentoLoteCourier' // HC_FATURAMENTO_LOTE_COURIER_V1
+import { ehFaturaLoteCourier, faturaLoteDoEmbarque, rotuloAwbsLote } from '@/lib/faturamentoLoteCourier'
 import ImportarFichaCnpjEmissor from '@/components/admin/ImportarFichaCnpjEmissor' // HC_IMPORTAR_FICHA_CNPJ_EMISSOR_V1
 import { formatarEntradaTaxaBR, formatarEntradaValorBR, numeroValorBR } from '@/lib/valorContabil'
 
@@ -165,7 +167,7 @@ const BANCOS_RECIBO_PADRAO = [
 ]
 const contaReciboEhUuid = (id: string) => !!id && !String(id).startsWith('BANCO:')
 
-type AbaFaturasAdmin = 'FATURAS' | 'EMISSOR' | 'AGENTE_CARGA' | 'RECIBO' | 'COMPROVANTES' // HC_ABA_COMPROVANTES_FORMAIS_V1
+type AbaFaturasAdmin = 'FATURAS' | 'EMISSOR' | 'AGENTE_CARGA' | 'RECIBO' | 'COMPROVANTES' | 'LOTE_COURIER' // HC_ABA_COMPROVANTES_FORMAIS_V1
 
 type ServicoFinanceiroEmbarque = {
   nome?: string | null
@@ -1209,7 +1211,9 @@ export default function FaturasPage() {
       .filter(Boolean)
   }
 
-  function faturaDoEmbarque(embarqueId: string) {
+  function faturaDoEmbarque(embarqueId: string): Fatura | null {
+    const lote = faturaLoteDoEmbarque(faturas, embarqueId)
+    if (lote) return lote
     const faturasDoEmbarque = faturas.filter((f) => f.embarque_id === embarqueId)
 
     return (
@@ -2683,7 +2687,8 @@ async function carregarImagemBase64(caminhos: string[]) {
     return embarques.filter((e) => {
       const fatura = faturaDoEmbarque(e.id)
       const faturaAgente = faturaAgenteDoEmbarque(e)
-
+      // O lote tem uma única linha na área dedicada; não duplicar a cobrança por AWB.
+      if (ehFaturaLoteCourier(fatura)) return false
 
       const reciboPdfExibicao =
         fatura?.recibo_pdf ||
@@ -2946,6 +2951,7 @@ async function carregarImagemBase64(caminhos: string[]) {
   } = resumoFaturasAdmin
 
   function abrirFormulario(embarque: Embarque) {
+    if (faturaLoteDoEmbarque(faturas, embarque.id)) { setAbaAtiva('LOTE_COURIER'); return }
     const fatura = faturaDoEmbarque(embarque.id)
 
     setEmbarqueSelecionado(embarque)
@@ -3479,6 +3485,7 @@ function conferirDocumentoManualHC(
   }
 
   function abrirEmissaoRecibo(embarque: Embarque) {
+    if (faturaLoteDoEmbarque(faturas, embarque.id)) { setAbaAtiva('LOTE_COURIER'); return }
     const fatura = faturaDoEmbarque(embarque.id)
 
     if (!fatura?.arquivo_pdf) {
@@ -4314,6 +4321,7 @@ function conferirDocumentoManualHC(
 
     const filtrados = embarques
       .filter((embarque) => {
+        if (faturaLoteDoEmbarque(faturas, embarque.id)) return false
         const passaStatus =
           filtroStatusEmissor === 'TODOS' ||
           String(embarque.status_operacional || '') === filtroStatusEmissor
@@ -4351,7 +4359,7 @@ function conferirDocumentoManualHC(
     }
 
     return filtrados
-  }, [embarques, buscaEmissorAwb, filtroStatusEmissor, emissorEmbarqueId])
+  }, [embarques, faturas, buscaEmissorAwb, filtroStatusEmissor, emissorEmbarqueId])
 
   const clientesFaturamentoEmissor = useMemo(() => {
     const termo = normalizarTexto(buscaClienteEmissor)
@@ -4548,7 +4556,7 @@ function conferirDocumentoManualHC(
         : null
       const dados = fatura.dados_cliente_faturamento || {}
       const formal = String(fatura.tipo_fatura || '').toUpperCase() === 'AGENTE_CARGA'
-      const processo = String(embarque?.awb || dados.processo || embarque?.referencia_hc || fatura.numero_fatura || 'Não informado')
+      const processo = String(rotuloAwbsLote(fatura) || embarque?.awb || dados.processo || embarque?.referencia_hc || fatura.numero_fatura || 'Não informado')
       const cliente = String(embarque?.cliente_final || embarque?.importador || dados.nome || dados.razao_social || dados.nome_empresa || 'Cliente não informado')
       const dataComprovante = fatura.comprovante_pagamento
         ? (fatura.data_comprovante || fatura.criado_em)
@@ -4567,7 +4575,7 @@ function conferirDocumentoManualHC(
         Math.abs(valorBase - valorFormal) > 0.01
       // Nunca oferecer emissão duplicada enquanto existir recibo formal a conciliar.
       const podeEmitirRecibo = !requerConciliacao && !!fatura.arquivo_pdf && !rejeitado &&
-        (formal || (!!embarque && faturaDoEmbarque(embarque.id)?.id === fatura.id))
+        (formal || ehFaturaLoteCourier(fatura) || (!!embarque && faturaDoEmbarque(embarque.id)?.id === fatura.id))
 
       return [{
         fatura, embarque, formal, processo, cliente,
@@ -4595,6 +4603,7 @@ function conferirDocumentoManualHC(
   }, [faturas, embarques, arquivosFaturas])
 
   function abrirProcessoDoPainelComprovantes(item: (typeof painelComprovantesFaturas.todos)[number]) {
+    if (ehFaturaLoteCourier(item.fatura)) { setAbaAtiva('LOTE_COURIER'); return }
     setAbaAtiva('FATURAS')
     if (item.reciboOutraFatura) {
       setBuscaFormalConsolidada(item.reciboOutraFatura.numero_fatura || item.processo)
@@ -4622,6 +4631,7 @@ function conferirDocumentoManualHC(
   }
 
   function emitirReciboDoPainelComprovantes(item: (typeof painelComprovantesFaturas.todos)[number]) {
+    if (ehFaturaLoteCourier(item.fatura)) { setAbaAtiva('LOTE_COURIER'); return }
     if (item.rejeitado) return alert('Comprovante rejeitado: confira o documento antes de emitir o recibo.')
     if (!item.podeEmitirRecibo) return alert('Não foi possível identificar um emissor seguro para esta fatura. Abra o processo para conferir o vínculo e os documentos.')
     if (item.formal) {
@@ -5805,6 +5815,7 @@ function conferirDocumentoManualHC(
   }, [carregandoDados, embarques])
 
   function abrirEmissaoFaturaDireta(embarque: Embarque) {
+    if (faturaLoteDoEmbarque(faturas, embarque.id)) { setAbaAtiva('LOTE_COURIER'); return }
     setAbaAtiva('EMISSOR')
     setBuscaEmissorAwb(String(embarque.awb || embarque.cliente_final || embarque.importador || ''))
     selecionarEmbarqueEmissor(embarque.id)
@@ -5816,6 +5827,7 @@ function conferirDocumentoManualHC(
 
 
   function abrirEmissaoFaturaComplementar(embarque: Embarque) {
+    if (faturaLoteDoEmbarque(faturas, embarque.id)) { setAbaAtiva('LOTE_COURIER'); return alert('AWB de fatura consolidada: complementos individuais exigem conferência.') }
     setAbaAtiva('EMISSOR')
     setEmissorTipoFatura('IMPOSTOS')
     setBuscaEmissorAwb(String(embarque.awb || embarque.cliente_final || embarque.importador || ''))
@@ -6290,6 +6302,7 @@ function conferirDocumentoManualHC(
   }
 
   async function gerarPdfFaturaHC() {
+    if (emissorEmbarqueSelecionado && faturaLoteDoEmbarque(faturas, emissorEmbarqueSelecionado.id)) { setAbaAtiva('LOTE_COURIER'); return alert('Este AWB já está faturado em lote.') }
     if (!emissorEmbarqueSelecionado) return alert('Selecione o embarque/AWB primeiro.')
     if (
       !emissorClienteSelecionado &&
@@ -7692,7 +7705,7 @@ function conferirDocumentoManualHC(
     // Faturas arquivadas também precisam continuar disponíveis para reemissão
     // e para emissão de recibos de cobranças complementares.
     const faturasParaRecibo = faturas
-      .filter((fatura) => !!fatura.arquivo_pdf)
+      .filter((fatura) => !!fatura.arquivo_pdf && !ehFaturaLoteCourier(fatura))
       .map((fatura) => {
         const embarque =
           embarques.find((item) => String(item.id) === String(fatura.embarque_id)) ||
@@ -11014,6 +11027,13 @@ function conferirDocumentoManualHC(
           </button>
 
           <button
+            onClick={() => setAbaAtiva('LOTE_COURIER')}
+            className="bg-blue-600 hover:bg-blue-500 px-6 py-4 rounded-2xl font-bold"
+          >
+            Faturar em lote (Courier)
+          </button>
+
+          <button
             onClick={() => selecionarTipoCentralEmissao('FORMAL')}
             className="bg-cyan-600 hover:bg-cyan-500 px-6 py-4 rounded-2xl font-bold"
           >
@@ -11054,6 +11074,8 @@ function conferirDocumentoManualHC(
           🧮 Emitir nova fatura
         </button>
 
+        <button type="button" onClick={() => setAbaAtiva('LOTE_COURIER')} className={abaAtiva === 'LOTE_COURIER' ? 'rounded-2xl bg-blue-600 px-5 py-3 font-black text-white' : 'rounded-2xl bg-[#020817] px-5 py-3 font-black text-slate-300 hover:bg-blue-600/20 hover:text-white'}>Faturamento em lote</button>
+
         <button
           type="button"
           onClick={() => setAbaAtiva('RECIBO')}
@@ -11079,7 +11101,9 @@ function conferirDocumentoManualHC(
         </button>
       </div>
 
-      {abaAtiva === 'EMISSOR' ? (
+      {abaAtiva === 'LOTE_COURIER' ? (
+        <FaturamentoLoteCourier embarques={embarques} faturas={faturas} financeiros={financeiros} clientes={clientesFaturamento} contas={contasBancariasRecibo} carregando={carregandoDados} atualizar={carregar} notificar={enviarEmailClienteFatura} />
+      ) : abaAtiva === 'EMISSOR' ? (
         <>
           {renderSeletorCentralEmissao()}
           {tipoCentralEmissao === 'FORMAL'
