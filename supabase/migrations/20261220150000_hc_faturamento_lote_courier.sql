@@ -5,11 +5,11 @@
 begin;
 set local lock_timeout = '5s';
 
-create or replace function public.hc_fatura_lote_courier_disponivel()
+create function public.hc_fatura_lote_courier_disponivel()
 returns boolean language sql stable security invoker set search_path = pg_catalog, public, pg_temp
 as $$ select exists(select 1 from public.perfis where id = auth.uid() and upper(tipo_acesso::text) = 'ADMIN' and ativo is true) $$;
 
-create or replace function public.hc_fatura_lote_courier_emitir(
+create function public.hc_fatura_lote_courier_emitir(
   p_numero text, p_cliente text, p_vencimento date, p_pdf text,
   p_itens jsonb, p_observacoes text, p_visivel boolean
 ) returns jsonb
@@ -174,7 +174,7 @@ begin
   return jsonb_build_object('id',v_fatura.id,'total',v_total,'usuario_id',v_usuario,'visivel_cliente',v_fatura.visivel_cliente);
 end $$;
 
-create or replace function public.hc_fatura_lote_courier_baixar(
+create function public.hc_fatura_lote_courier_baixar(
   p_fatura text, p_data date, p_valor numeric, p_recibo text, p_forma text, p_conta text, p_banco text
 ) returns jsonb
 language plpgsql security definer set search_path = pg_catalog, public, pg_temp
@@ -243,7 +243,7 @@ end $$;
 
 -- Impede operações legadas de editar ou cobrar individualmente um AWB em lote.
 -- O fluxo AGENTE_CARGA não é modificado.
-create or replace function public.hc_fatura_lote_courier_proteger_fatura()
+create function public.hc_fatura_lote_courier_proteger_fatura()
 returns trigger language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare v_old_lote boolean := false; v_new_lote boolean := false;
 begin
@@ -288,7 +288,7 @@ begin
   return new;
 end $$;
 
-create or replace function public.hc_fatura_lote_courier_proteger_financeiro()
+create function public.hc_fatura_lote_courier_proteger_financeiro()
 returns trigger language plpgsql security definer set search_path = pg_catalog, public, pg_temp as $$
 declare v_vinculado boolean;
 begin
@@ -318,10 +318,8 @@ begin
   return new; -- Custos reais (compra, DTA, terceiros) continuam editáveis.
 end $$;
 
-drop trigger if exists hc_fatura_lote_courier_proteger_fatura on public.faturas;
 create trigger hc_fatura_lote_courier_proteger_fatura before insert or update or delete on public.faturas
 for each row execute function public.hc_fatura_lote_courier_proteger_fatura();
-drop trigger if exists hc_fatura_lote_courier_proteger_financeiro on public.financeiro_embarques;
 create trigger hc_fatura_lote_courier_proteger_financeiro before insert or update or delete on public.financeiro_embarques
 for each row execute function public.hc_fatura_lote_courier_proteger_financeiro();
 
