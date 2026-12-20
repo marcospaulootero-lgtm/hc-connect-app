@@ -66,6 +66,11 @@ begin
     v_awb := regexp_replace(upper(coalesce(v_emb.awb::text,'')), '[^A-Z0-9]', '', 'g');
     if v_awb = '' or v_awb = any(v_awbs) then raise exception 'AWB vazio ou duplicado: %', v_emb.awb; end if;
     v_awbs := array_append(v_awbs, v_awb);
+    if v_item->>'awb' is distinct from v_emb.awb::text or
+       coalesce(v_item->>'transportadora','') is distinct from coalesce(v_emb.transportadora::text,'') or
+       coalesce(v_item->>'referencia_cliente','') is distinct from coalesce(v_emb.referencia_cliente::text,'') then
+      raise exception 'AWB % foi atualizado durante a emissão. Atualize e confira antes de emitir.', v_emb.awb;
+    end if;
     v_servico := upper(coalesce(v_emb.servico::text, ''));
     if v_servico ~ 'FORMAL|AGENTE|MAR[IÍ]TIM|A[EÉ]REO' or
        v_servico not like '%COURIER%' then
@@ -103,14 +108,23 @@ begin
     end if;
 
     select count(*) into v_quantidade from public.financeiro_embarques
-      where embarque_id = v_emb.id or regexp_replace(upper(coalesce(awb::text,'')), '[^A-Z0-9]', '', 'g') = v_awb;
+      where embarque_id = v_emb.id or exists (
+          select 1 from unnest(array[financeiro_embarques.awb::text, to_jsonb(financeiro_embarques)->>'numero_awb',
+             to_jsonb(financeiro_embarques)->>'hawb', to_jsonb(financeiro_embarques)->>'h_awb']) a
+          where regexp_replace(upper(coalesce(a,'')), '[^A-Z0-9]', '', 'g') = v_awb
+        );
     if v_quantidade > 1 then raise exception 'Existem lançamentos financeiros duplicados para AWB %. Concilie antes.', v_emb.awb; end if;
     if v_quantidade = 1 then
       select * into v_fin from public.financeiro_embarques
-        where embarque_id = v_emb.id or regexp_replace(upper(coalesce(awb::text,'')), '[^A-Z0-9]', '', 'g') = v_awb for update;
+        where embarque_id = v_emb.id or exists (
+          select 1 from unnest(array[financeiro_embarques.awb::text, to_jsonb(financeiro_embarques)->>'numero_awb',
+             to_jsonb(financeiro_embarques)->>'hawb', to_jsonb(financeiro_embarques)->>'h_awb']) a
+          where regexp_replace(upper(coalesce(a,'')), '[^A-Z0-9]', '', 'g') = v_awb
+        ) for update;
       if (v_fin.embarque_id is not null and v_fin.embarque_id <> v_emb.id) or
+         upper(coalesce(v_fin.servico::text,'')) ~ 'FORMAL|AGENTE|MAR[IÍ]TIM|A[EÉ]REO' or
          coalesce(btrim(v_fin.recebimento::text),'') <> '' or coalesce(btrim(v_fin.fatura::text),'') <> '' then
-        raise exception 'AWB % já possui cobrança/recebimento ou vínculo diferente no Financeiro.', v_emb.awb;
+        raise exception 'AWB % já possui cobrança/recebimento, processo formal ou vínculo diferente no Financeiro.', v_emb.awb;
       end if;
       update public.financeiro_embarques set
         embarque_id = v_emb.id, cliente = v_cliente.nome_empresa, awb = v_emb.awb,

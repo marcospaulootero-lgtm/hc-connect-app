@@ -148,6 +148,7 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
         const fin = fins[0]
         const jaFaturado = faturas.some(f => String(f.embarque_id || '') === String(e.id)) || !!faturaLoteDoEmbarque(faturas, e.id)
         const motivo = jaFaturado ? 'Já faturado' : fins.length > 1 ? 'Financeiro duplicado' :
+          /FORMAL|AGENTE|MAR[IÍ]TIM|A[EÉ]REO/.test(chaveLoteCourier(fin?.servico)) ? 'Financeiro formal' :
           fin?.recebimento || fin?.recebimento_cliente || fin?.data_recebimento || fin?.data_pagamento ? 'Já recebido' :
           fin?.fatura || fin?.numero_fatura ? 'Número de fatura já lançado' :
           fin?.embarque_id && String(fin.embarque_id) !== String(e.id) ? 'Vínculo financeiro divergente' : ''
@@ -186,7 +187,7 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
       const url = await salvarPdfLote(pdf, numero.trim(), false)
       const { data, error } = await supabase.rpc('hc_fatura_lote_courier_emitir', {
         p_numero: numero.trim(), p_cliente: clienteId, p_vencimento: vencimento, p_pdf: url,
-        p_itens: itens.map(i => ({ embarque_id: i.embarque_id, valor_brl: i.valor_brl })),
+        p_itens: itens.map(i => ({ embarque_id: i.embarque_id, awb: i.awb, transportadora: i.transportadora, referencia_cliente: i.referencia_cliente, valor_brl: i.valor_brl })),
         p_observacoes: observacoes, p_visivel: visivel,
       })
       if (error) throw new Error(error.message + ' | Nenhum lote parcial deve ser lançado. Atualize antes de tentar outra vez.')
