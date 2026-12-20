@@ -175,7 +175,7 @@ export default function FaturamentoLoteCourier({ embarques, faturas, financeiros
     if (ocupado || !disponivel || carregando || !cliente || !selecionadosValidos || !numero.trim() || !vencimento) return
     setOcupado(true); setErro(''); setMensagem('')
     try {
-      const itens: ItemLoteCourier[] = marcados.map(({ e }, i) => ({
+      const itens = marcados.map<ItemLoteCourier>(({ e }, i) => ({
         embarque_id: String(e.id), awb: String(e.awb), transportadora: String(e.transportadora || ''),
         referencia_cliente: String(e.referencia_cliente || ''), descricao: 'Frete e serviços Courier',
         moeda: 'BRL', valor_brl: valores[i], valor_original: valores[i], valor_usd: 0, taxa_conversao: 1,
