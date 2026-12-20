@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import { ehFaturaLoteCourier, itensLoteCourier } from '@/lib/faturamentoLoteCourier'
 
 async function registrarVisualizacaoFatura(
   faturaId?: string | null
@@ -57,6 +58,10 @@ type Fatura = {
   status_pagamento?: string | null
   observacao_pagamento?: string | null
   tipo_fatura?: string | null
+  dados_cliente_faturamento?: any
+  itens_fatura?: any
+  numero_fatura?: string | null
+  valor_total?: number | string | null
   fatura_complementar?: boolean | null
   criado_em: string
 }
@@ -148,6 +153,10 @@ export default function DetalheCliente() {
       .from('faturas')
       .select(`
         id,
+        numero_fatura,
+        valor_total,
+        dados_cliente_faturamento,
+        itens_fatura,
         vencimento,
         arquivo_pdf,
         recibo_pdf,
@@ -169,9 +178,17 @@ export default function DetalheCliente() {
       console.log(erroFaturas)
     }
 
-    setFaturas(faturasData || [])
+    // Fatura em lote tem autorização própria da fatura, não replica registros.
+    const { data: faturasLote, error: erroLote } = await supabase.from('faturas')
+      .select('id,numero_fatura,valor_total,dados_cliente_faturamento,itens_fatura,vencimento,arquivo_pdf,recibo_pdf,recibo_nome,data_pagamento,comprovante_pagamento,data_comprovante,status_pagamento,observacao_pagamento,tipo_fatura,fatura_complementar,criado_em')
+      .contains('itens_fatura', [{ embarque_id: params.id }])
+      .eq('dados_cliente_faturamento->>hc_lote_courier', 'true')
+      .eq('visivel_cliente', true)
+    if (erroLote) console.warn('Faturas consolidadas:', erroLote.message)
+    const listaFaturas = Array.from(new Map([...(faturasData || []), ...(faturasLote || [])].map(f => [f.id, f])).values())
+    setFaturas(listaFaturas)
 
-    const idsFaturas = ((faturasData as any[]) || []).map((fatura) => fatura.id).filter(Boolean)
+    const idsFaturas = listaFaturas.map((fatura) => fatura.id).filter(Boolean)
 
     const anexosEncontrados: any[] = []
 
@@ -385,7 +402,7 @@ export default function DetalheCliente() {
   }
 
   function faturaPrincipalParaComplementarId() {
-    const principais = faturasPrincipaisCliente()
+    const principais = faturasPrincipaisCliente().filter(fatura => !ehFaturaLoteCourier(fatura))
 
     const emAberto = principais.find((fatura: any) => {
       const status = String(fatura.status_pagamento || '').toUpperCase()
@@ -844,7 +861,8 @@ export default function DetalheCliente() {
                       <div key={fatura.id} className="border border-blue-900 rounded-2xl p-5 bg-[#020817]">
                         <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-4">
                           <div>
-                            <h3 className="font-bold">Fatura vinculada ao AWB {embarque.awb || '-'}</h3>
+                            <h3 className="font-bold">{ehFaturaLoteCourier(fatura) ? 'Fatura consolidada ' + (fatura.numero_fatura || '') : 'Fatura vinculada ao AWB ' + (embarque.awb || '-')}</h3>
+                            {ehFaturaLoteCourier(fatura) && <p className="text-sm mt-1 text-blue-300">Esta fatura reúne {itensLoteCourier(fatura).length} AWBs. Valor total: {Number(fatura.valor_total || 0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})}. No PDF constam todos os valores individuais.</p>}
                             <p className="text-slate-500 text-sm mt-1">Vencimento: {dataBR(fatura.vencimento)}</p>
                             <p className="text-slate-500 text-sm mt-1">
                               Pagamento: {statusPagamentoTexto(fatura)}

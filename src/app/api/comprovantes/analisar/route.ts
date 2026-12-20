@@ -703,6 +703,12 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    // HC_FATURAMENTO_LOTE_COURIER_V1: o validador legado só baixa um processo.
+    // Encaminha para conferência da fatura inteira, evitando baixa parcial por AWB.
+    if (fatura.dados_cliente_faturamento?.hc_lote_courier === true) {
+      return marcarRevisao(admin, fatura.id, 'Fatura consolidada Courier: confira o pagamento integral e emita o recibo pela tela Faturamento em lote.')
+    }
+
     const tipoFatura = normalizarStatus(fatura.tipo_fatura)
 
     if (

@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import { ehFaturaLoteCourier, itensLoteCourier, rotuloAwbsLote } from '@/lib/faturamentoLoteCourier'
 
 async function registrarVisualizacaoFatura(
   faturaId?: string | null
@@ -114,6 +115,11 @@ export default function FaturasClientePage() {
         id,
         embarque_id,
         usuario_id,
+        numero_fatura,
+        valor_total,
+        vencimento,
+        dados_cliente_faturamento,
+        itens_fatura,
         arquivo_pdf,
         recibo_pdf,
         recibo_nome,
@@ -415,6 +421,7 @@ export default function FaturasClientePage() {
   }
 
   function dadosEmbarque(fatura: any) {
+    if (ehFaturaLoteCourier(fatura)) return { awb: rotuloAwbsLote(fatura), cliente_final: fatura.dados_cliente_faturamento?.nome, transportadora: Array.from(new Set(itensLoteCourier(fatura).map(i => i.transportadora).filter(Boolean))).join(', ') }
     if (Array.isArray(fatura.embarques)) return fatura.embarques[0] || {}
     return fatura.embarques || {}
   }
@@ -676,6 +683,7 @@ export default function FaturasClientePage() {
 
       const texto = `
         ${emb.awb || ''}
+        ${fatura.numero_fatura || ''}
         ${emb.cliente_final || ''}
         ${emb.exportador || ''}
         ${emb.importador || ''}
@@ -814,7 +822,7 @@ export default function FaturasClientePage() {
                       <div className="flex-1">
                         <div className="flex flex-wrap items-center gap-3 mb-4">
                           <h3 className="text-3xl font-black text-blue-400">
-                            AWB {embarque?.awb || '-'}
+                            {ehFaturaLoteCourier(fatura) ? 'Fatura consolidada ' + (fatura.numero_fatura || '') : 'AWB ' + (embarque?.awb || '-')}
                           </h3>
 
                           <StatusDocumento
@@ -857,6 +865,7 @@ export default function FaturasClientePage() {
                           </div>
                         )}
 
+                        {ehFaturaLoteCourier(fatura) && <div className="mb-4 rounded-xl border border-blue-800 bg-blue-950/20 p-4"><div className="flex flex-wrap justify-between gap-2 font-bold"><span>{itensLoteCourier(fatura).length} AWBs • Vencimento {String(fatura.vencimento || '').slice(0,10).split('-').reverse().join('/')}</span><span className="text-emerald-300">{Number(fatura.valor_total || 0).toLocaleString('pt-BR', {style:'currency',currency:'BRL'})}</span></div><ul className="mt-3 space-y-1 text-sm">{itensLoteCourier(fatura).map(i => <li key={i.embarque_id} className="flex justify-between gap-3"><span>{i.awb}</span><span>{Number(i.valor_brl).toLocaleString('pt-BR', {style:'currency',currency:'BRL'})}</span></li>)}</ul></div>}
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                           <Info label="Transportadora" valor={embarque?.transportadora || '-'} />
                           <Info label="Status embarque" valor={embarque?.status_operacional || '-'} />
