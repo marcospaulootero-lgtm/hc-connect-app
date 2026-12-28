@@ -740,7 +740,12 @@ export default function ClientesFaturamentoPage() {
           <Campo label="Status">
             <select
               value={form.ativo ? 'ATIVO' : 'INATIVO'}
-              onChange={(e) => setForm({ ...form, ativo: e.target.value === 'ATIVO' })}
+              onChange={(e) => {
+                const status = e.target.value
+                if (status === 'ATIVO' || status === 'INATIVO') {
+                  setForm((atual) => ({ ...atual, ativo: status === 'ATIVO' }))
+                }
+              }}
             >
               <option value="ATIVO">Ativo</option>
               <option value="INATIVO">Inativo</option>
