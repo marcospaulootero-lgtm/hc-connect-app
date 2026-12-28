@@ -1618,14 +1618,16 @@ export default function DashboardPage() {
       const ate = (v:string)=>v+'-'+String(Math.min(ultimoDiaExec(v),corte)).padStart(2,'0')
       return {mes:m, base:apurarExec(anoA+'-01-01',ate(a)).resultado, atual:apurarExec(anoB+'-01-01',ate(b)).resultado}
     })
-    const clientes = new Map<string,{nome:string,valor:number}>()
+    // Ranking por profit apurado, no mesmo período e com a mesma regra de custos do painel.
+    const clientes = new Map<string,{nome:string,profit:number}>()
     atual.pagos.forEach(item=>{
+      if (aguardandoCustoProcesso(item)) return
       const nome = nomeCanonicoCliente(item.cliente || 'Não informado',mapaAliases) || 'Não informado'
       const chave = normalizarIdentidade(nome) || nome
       const anterior = clientes.get(chave)
-      clientes.set(chave,{nome:anterior?.nome || nome,valor:(anterior?.valor || 0)+numero(item.valor_cobranca)})
+      clientes.set(chave,{nome:anterior?.nome || nome,profit:(anterior?.profit || 0)+calcularProfit(item)})
     })
-    return {base,atual,evolucao,anual,clientes:[...clientes.values()].sort((a,b)=>b.valor-a.valor).slice(0,5)}
+    return {base,atual,evolucao,anual,clientes:[...clientes.values()].sort((a,b)=>b.profit-a.profit).slice(0,5)}
   },[financeiro,movimentacoes,mesComparado,mesBaseComparacao,modoComparacao,diasEquivalentes,hojeExecutivo,mapaAliases])
 
   const exMoney = (v:number) => exibirValor(moeda(v))
@@ -1760,7 +1762,7 @@ export default function DashboardPage() {
         </section>
         <section className="mb-3 grid gap-3 xl:grid-cols-[1.5fr_1fr]">
           <div className={painelExec}><h2 className={tituloExec}>▥ Resultado acumulado por ano</h2><p className="mb-2 text-xs"><span className="text-sky-400">● {mesBaseComparacao.slice(0,4)} </span><span className="text-emerald-400">● {mesComparado.slice(0,4)}</span></p>{renderGraficoExec(true)}<div className="mt-2 grid grid-cols-2 gap-2">{linhaExec('Acumulado base',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.base||0),'text-sky-400')}{linhaExec('Acumulado comparado',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.atual||0),'text-emerald-400')}</div><p className="text-xs text-slate-400">Janeiro até o menor mês selecionado; corte equivalente no mês atual quando marcado.</p></div>
-          <div className={painelExec}><h2 className={tituloExec}>★ Top clientes do período comparado</h2>{ocultarValores?<p className="text-xs text-slate-400">Valores ocultos</p>:comparativoExec.clientes.map((item,i)=><div key={item.nome} className="flex items-center justify-between gap-2 border-b border-slate-800 py-3 text-xs"><span className="min-w-0 truncate font-bold">{i+1}. {item.nome}</span><strong className="whitespace-nowrap">{exMoney(item.valor)}</strong><span className="text-slate-400">{ex.recebido>0?exPct(item.valor/ex.recebido*100):'—'}</span></div>)}{!comparativoExec.clientes.length&&<p className="text-xs text-slate-400">Nenhum recebimento registrado.</p>}<a href="/admin/clientes/performance" className="mt-3 inline-block text-xs font-bold text-sky-400">Ver análise de clientes →</a></div>
+          <div className={painelExec}><h2 className={tituloExec}>★ Top clientes por Profit HC</h2><p className="mb-1 text-xs text-slate-400">Período comparado · Apenas recebidos com custo lançado · % do profit total</p>{ocultarValores?<p className="text-xs text-slate-400">Valores ocultos</p>:comparativoExec.clientes.map((item,i)=><div key={item.nome} className="flex items-center justify-between gap-2 border-b border-slate-800 py-3 text-xs"><span className="min-w-0 truncate font-bold">{i+1}. {item.nome}</span><strong className={'whitespace-nowrap '+(item.profit>=0?'text-emerald-400':'text-red-400')}>{exMoney(item.profit)}</strong><span className="text-slate-400">{ex.profit>0?exPct(item.profit/ex.profit*100):'—'}</span></div>)}{!ocultarValores&&!comparativoExec.clientes.length&&<p className="text-xs text-slate-400">Nenhum recebimento com custo lançado no período.</p>}<a href="/admin/clientes/performance" className="mt-3 inline-block text-xs font-bold text-sky-400">Ver análise de clientes →</a></div>
         </section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-900 bg-[#071225] px-4 py-3 text-xs"><span>Conciliação bancária: <strong className="text-amber-300">{pendenciasBancoExecutivo===null?'Não consultada':pendenciasBancoExecutivo+' movimentos a conciliar'}</strong></span><span>Meta de profit do mês atual: {ocultarValores?'•••':metaHc.percentual.toFixed(0)+'%'} · {exibirValor(moeda(metaHc.meta))}</span><a href="/admin/financeiro" className="font-bold text-sky-400">Conferir financeiro →</a></div>
         <section className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
