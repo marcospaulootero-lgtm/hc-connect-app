@@ -155,7 +155,8 @@ export default function ImportarFichaCnpjCliente() {
     preencher('CEP', dadosFicha.cep)
     preencher('Email', dadosFicha.email)
     preencher('Contato', dadosFicha.contato)
-    preencher('Status', dadosFicha.status)
+    // A situação cadastral da Receita não define o status interno do cliente.
+    // Preserve o status escolhido no formulário (Ativo por padrão).
     preencher('Observações', dadosFicha.observacoes)
   }
 
