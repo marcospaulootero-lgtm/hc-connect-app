@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
 import { itemCanceladoNaFatura } from '@/lib/itemFaturaTransportadora'
+import { chaveEmbarqueDashboard, resumirVolumeRecebido, rankingProfitDashboard, volumeOperacionalDashboard } from '@/lib/dashboardProfit'
 import AdminRealtimeAlerts from '@/components/AdminRealtimeAlerts'
 import AdminUsuariosOnline from '@/components/AdminUsuariosOnline'
 import { carregarAliasesClientes, mapaAliasesClientes, nomeCanonicoCliente, normalizarIdentidade, nomeExibicaoPreferido } from '@/lib/identidade'
@@ -605,8 +606,9 @@ export default function DashboardPage() {
   }
 
   const hoje = new Date()
-  const anoAtual = String(hoje.getFullYear())
-  const mesAtual = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`
+  const dataAtualDashboard = hoje.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  const anoAtual = dataAtualDashboard.slice(0,4)
+  const mesAtual = dataAtualDashboard.slice(0,7)
   const periodoCards = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' }).format(hoje)
   const detalhesRastreio: any[] = Array.isArray(ultimoRastreio?.detalhes)
     ? ultimoRastreio.detalhes
@@ -648,10 +650,8 @@ export default function DashboardPage() {
     const aguardandoCusto = financeiro.filter((item) => aguardandoCustoProcesso(item))
 
     const pagosMes = financeiro.filter((item) => {
-      if (statusCobranca(item) !== 'PAGO') return false
-
-      const mesBase = item.mes_profit || mesDaData(item.recebimento) || mesDaData(item.vencimento_cobranca)
-      return mesBase === mesAtual
+      const data = dataRecebExec(item)
+      return !!data && data.slice(0,7) === mesAtual && data <= dataAtualDashboard
     })
 
     // Entrada bruta de clientes. Não representa lucro nem caixa livre.
@@ -760,7 +760,7 @@ export default function DashboardPage() {
       vencido,
       totalAguardandoCusto,
     }
-  }, [financeiro, movimentacoes, mesAtual, anoAtual])
+  }, [financeiro, movimentacoes, mesAtual, anoAtual, dataAtualDashboard])
 
   const metaHc = useMemo(() => {
     const tiposRetirada = ['RETIRADA_SOCIO', 'PAGAMENTO_SOCIO', 'REEMBOLSO_SOCIO']
@@ -785,8 +785,8 @@ export default function DashboardPage() {
       const emprestimos = somar(pagos, ['PAGAMENTO_EMPRESTIMO'])
       const retiradas = somar(pagos, tiposRetirada)
       const profit = financeiro.filter((item) => {
-        const mes = item.mes_profit || mesDaData(item.recebimento) || mesDaData(item.vencimento_cobranca)
-        return mesesAno.includes(mes) && statusCobranca(item) === 'PAGO' && !aguardandoCustoProcesso(item)
+        const mes = dataRecebExec(item)?.slice(0,7) || ''
+        return mesesAno.includes(mes) && !aguardandoCustoProcesso(item)
       }).reduce((total, item) => total + calcularProfit(item), 0)
       return { ano, meses: mesesAno.length, despesas, emprestimos, retiradas, profit,
         mediaDespesas: despesas / mesesAno.length,
@@ -1566,7 +1566,7 @@ export default function DashboardPage() {
 
   // Comparação pelo recebimento efetivo e pagamentos de despesas/retiradas.
   // A posição bancária permanece atual, mesmo com períodos históricos selecionados.
-  const hojeExecutivo = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+  const hojeExecutivo = dataAtualDashboard
   const mesHojeExec = hojeExecutivo.slice(0,7)
   const diaHojeExec = Number(hojeExecutivo.slice(8,10))
   const deslocarMesExec = (mes: string, deslocamento: number) => {
@@ -1583,6 +1583,21 @@ export default function DashboardPage() {
   function dataRecebExec(item: any) {
     return normalizarData(item.recebimento) || normalizarData(item.recebimento_cliente) || normalizarData(item.data_recebimento) || normalizarData(item.data_pagamento)
   }
+  const registrosOperacionaisExec = useMemo(() => {
+    return embarques.flatMap(item => {
+      const status = normalizarBusca(item.status_operacional)
+      if (/CANCEL|RECUS|EDICAO/.test(status)) return []
+      const chave = chaveEmbarqueDashboard(item.awb)
+      const base = item.data_coleta || item.data_envio || item.criado_em
+      const texto = String(base || '')
+      const instante = texto.includes('T') ? new Date(texto) : null
+      const data = instante && Number.isFinite(instante.getTime())
+        ? instante.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+        : normalizarData(base)
+      return chave && data ? [{ chave, data }] : []
+    })
+  }, [embarques])
+  const inicioHistoricoOperacional = registrosOperacionaisExec.reduce((min,item)=>!min || item.data<min ? item.data : min,'')
   function apurarExec(inicio: string, fim: string) {
     const pagos = financeiro.filter(item => {const d = dataRecebExec(item); return !!d && d >= inicio && d <= fim})
     const comCusto = pagos.filter(item => !aguardandoCustoProcesso(item))
@@ -1600,7 +1615,10 @@ export default function DashboardPage() {
     const pendente = semCusto.reduce((a,item)=>a+numero(item.valor_cobranca),0)
     const despesas = movs.filter(item => ['DESPESA','PAGAMENTO_EMPRESTIMO'].includes(item.tipo)).reduce((a,item)=>a+numero(item.valor),0)
     const retiradas = movs.filter(item => ['RETIRADA_SOCIO','PAGAMENTO_SOCIO','REEMBOLSO_SOCIO'].includes(item.tipo)).reduce((a,item)=>a+numero(item.valor),0)
-    return { recebido, profit, custos, pendente, semCusto: semCusto.length, despesas, retiradas, antes:profit-despesas, resultado:profit-despesas-retiradas, margem:recebido>0?profit/recebido*100:0, processos:pagos.length, ticket:pagos.length?recebido/pagos.length:0, pagos }
+    const volume = resumirVolumeRecebido(pagos, item=>!aguardandoCustoProcesso(item), calcularProfit)
+    const faturadoComCusto = comCusto.reduce((a,item)=>a+numero(item.valor_cobranca),0)
+    const operacionais = volumeOperacionalDashboard(registrosOperacionaisExec,inicio,fim)
+    return { recebido, profit, custos, pendente, semCusto: semCusto.length, despesas, retiradas, antes:profit-despesas, resultado:profit-despesas-retiradas, margem:faturadoComCusto>0?profit/faturadoComCusto*100:null, processos:pagos.length, ...volume, operacionais, pagos }
   }
   const comparativoExec = useMemo(() => {
     const base = apurarExec(inicioExec(mesBaseComparacao), fimExec(mesBaseComparacao))
@@ -1616,45 +1634,63 @@ export default function DashboardPage() {
       const m=String(i+1).padStart(2,'0'), a=anoA+'-'+m,b=anoB+'-'+m
       const corte = i === nAnual-1 && diasEquivalentes && (a===mesHojeExec || b===mesHojeExec) ? diaHojeExec : 31
       const ate = (v:string)=>v+'-'+String(Math.min(ultimoDiaExec(v),corte)).padStart(2,'0')
-      return {mes:m, base:apurarExec(anoA+'-01-01',ate(a)).resultado, atual:apurarExec(anoB+'-01-01',ate(b)).resultado}
+      const apuracaoBase = apurarExec(anoA+'-01-01',ate(a))
+      const apuracaoAtual = apurarExec(anoB+'-01-01',ate(b))
+      return {mes:m, base:apuracaoBase.profit, atual:apuracaoAtual.profit, baseVolume:apuracaoBase.volume, atualVolume:apuracaoAtual.volume}
     })
-    // Ranking por profit apurado, no mesmo período e com a mesma regra de custos do painel.
-    const clientes = new Map<string,{nome:string,profit:number}>()
-    atual.pagos.forEach(item=>{
-      if (aguardandoCustoProcesso(item)) return
+    // Rankings por profit apurado e volume de referências recebidas; não por receita.
+    const temCusto = (item: any) => !aguardandoCustoProcesso(item)
+    const clientes = rankingProfitDashboard(atual.pagos, item=>{
       const nome = nomeCanonicoCliente(item.cliente || 'Não informado',mapaAliases) || 'Não informado'
-      const chave = normalizarIdentidade(nome) || nome
-      const anterior = clientes.get(chave)
-      clientes.set(chave,{nome:anterior?.nome || nome,profit:(anterior?.profit || 0)+calcularProfit(item)})
-    })
-    return {base,atual,evolucao,anual,clientes:[...clientes.values()].sort((a,b)=>b.profit-a.profit).slice(0,5)}
-  },[financeiro,movimentacoes,mesComparado,mesBaseComparacao,modoComparacao,diasEquivalentes,hojeExecutivo,mapaAliases])
+      return {nome,chave:normalizarIdentidade(nome)||nome}
+    },temCusto,calcularProfit).slice(0,5)
+    const transportadoras = rankingProfitDashboard(atual.pagos,item=>{
+      const nome = nomeTransportadoraCurto(item)
+      return {nome,chave:normalizarIdentidade(nome)||nome}
+    },temCusto,calcularProfit).slice(0,5)
+    return {base,atual,evolucao,anual,clientes,transportadoras}
+  },[financeiro,movimentacoes,mesComparado,mesBaseComparacao,modoComparacao,diasEquivalentes,hojeExecutivo,mapaAliases,registrosOperacionaisExec])
 
   const exMoney = (v:number) => exibirValor(moeda(v))
   const exPct = (v:number) => ocultarValores ? '•••' : v.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+'%'
-  const exDelta = (a:number,b:number,pontos=false) => {
-    if (ocultarValores) return '•••'
+  const exDelta = (a:number|null,b:number|null,pontos=false,esconder=ocultarValores) => {
+    if (a===null || b===null) return 'Sem base comparável'
+    if (esconder) return '•••'
     if (pontos) return (b-a>=0?'+':'')+(b-a).toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+' p.p.'
     if (a===0) return b===0?'—':'Sem base'
     const v=(b-a)/Math.abs(a)*100
     return (v>=0?'+':'')+v.toLocaleString('pt-BR',{maximumFractionDigits:1,minimumFractionDigits:1})+'%'
   }
   const ex = comparativoExec.atual, baseEx = comparativoExec.base
-  const indicadoresExec = [
-    {nome:'Receita recebida',icon:'↗',a:baseEx.recebido,b:ex.recebido,fmt:exMoney},
-    {nome:'Profit bruto',icon:'▤',a:baseEx.profit,b:ex.profit,fmt:exMoney},
+  type IndicadorExec = {nome:string;icon:string;a:number|null;b:number|null;fmt:(v:number)=>string;pontos?:boolean;inverter?:boolean;contagem?:boolean;destaque?:boolean}
+  const contagemExec = (v:number)=>v.toLocaleString('pt-BR')
+  const indicadoresExec: IndicadorExec[] = [
+    {nome:'Profit HC apurado',icon:'▤',a:baseEx.profit,b:ex.profit,fmt:exMoney,destaque:true},
+    {nome:'Embarques recebidos (AWBs/refs.)',icon:'▣',a:baseEx.volume,b:ex.volume,fmt:contagemExec,contagem:true,destaque:true},
+    {nome:'Profit médio por embarque apurado',icon:'◈',a:baseEx.profitMedio,b:ex.profitMedio,fmt:exMoney},
+    {nome:'Embarques cadastrados na operação',icon:'↗',a:baseEx.operacionais,b:ex.operacionais,fmt:contagemExec,contagem:true},
     {nome:'Margem de profit apurado',icon:'%',a:baseEx.margem,b:ex.margem,fmt:exPct,pontos:true},
-    {nome:'Resultado após retiradas',icon:'⌁',a:baseEx.resultado,b:ex.resultado,fmt:exMoney},
-    {nome:'Processos pagos',icon:'▣',a:baseEx.processos,b:ex.processos,fmt:(v:number)=>String(v)},
-    {nome:'Ticket médio',icon:'◈',a:baseEx.ticket,b:ex.ticket,fmt:exMoney},
+    {nome:'Processos aguardando custo',icon:'!',a:baseEx.semCusto,b:ex.semCusto,fmt:contagemExec,contagem:true,inverter:true},
   ]
   const linhasComparacaoExec = [...indicadoresExec,
-    {nome:'Custos diretos apurados',a:baseEx.custos,b:ex.custos,fmt:exMoney,inverter:true},
-    {nome:'Despesas e empréstimos pagos',a:baseEx.despesas,b:ex.despesas,fmt:exMoney,inverter:true},
-    {nome:'Retiradas pagas',a:baseEx.retiradas,b:ex.retiradas,fmt:exMoney,inverter:true},
-    {nome:'Resultado antes das retiradas',a:baseEx.antes,b:ex.antes,fmt:exMoney},
-    {nome:'Recebido aguardando custo',a:baseEx.pendente,b:ex.pendente,fmt:exMoney,inverter:true},
+    {nome:'Embarques com custo completo',icon:'✓',a:baseEx.volumeApurado,b:ex.volumeApurado,fmt:contagemExec,contagem:true},
   ]
+  const valorIndicadorExec = (k: IndicadorExec,v:number|null) => v===null?'—':k.fmt(v)
+  const corIndicadorExec = (k: IndicadorExec) => k.a===null||k.b===null?'text-slate-400':(k.inverter?k.b<=k.a:k.b>=k.a)?'text-emerald-400':'text-red-400'
+  // Previsão do mês corrente: só recebíveis identificados com vencimento até o fim do mês,
+  // sem misturar cobrança bruta, profit apurado ou recursos já depositados.
+  const fimMesAtualExec = mesHojeExec+'-'+String(ultimoDiaExec(mesHojeExec)).padStart(2,'0')
+  const previstosMesExec = financeiro.filter(item=>{
+    if (dataRecebExec(item)) return false
+    const status = normalizarBusca(String(item.status||'')+' '+String(item.status_caixa||''))
+    if (/CANCEL|EXCLU|ESTORN|CONTEST|PAGO|LIQUIDAD/.test(status)) return false
+    const venc = normalizarData(item.vencimento_cobranca)
+    return !!venc && venc <= fimMesAtualExec
+  })
+  const previstosComCustoExec = previstosMesExec.filter(item=>!aguardandoCustoProcesso(item))
+  const profitPotencialExec = previstosComCustoExec.reduce((a,item)=>a+calcularProfit(item),0)
+  const profitRealizadoAtualExec = metaHc.realizado
+  const profitProjetadoExec = profitRealizadoAtualExec + profitPotencialExec
   const faturasPendentesExec = faturasResumo.ativas.filter(item=>['EM ABERTO','VENCIDA'].includes(statusFaturaTransportadora(item)))
   const faturasBRLExec = faturasPendentesExec.filter(item=>{const m=normalizarBusca(item.moeda||'BRL');return m==='BRL'||m==='R$'||m.includes('REAL')})
   const faturasOutrasExec = faturasPendentesExec.length-faturasBRLExec.length
@@ -1669,23 +1705,35 @@ export default function DashboardPage() {
   const tituloExec = 'mb-3 flex items-center gap-2 text-sm font-black text-slate-100'
   const linhaExec = (nome:string,valor:string,cor='text-slate-100') => <div key={nome} className="flex items-center justify-between gap-2 border-b border-slate-800/80 py-2 text-xs"><span className="text-slate-300">{nome}</span><strong className={cor+' text-right whitespace-nowrap'}>{valor}</strong></div>
   const dataLabelExec = (d:string) => d.split('-').reverse().join('/')
-  const renderGraficoExec = (anual=false) => {
-    if (ocultarValores) return <p className="py-12 text-center text-sm text-slate-400">Valores ocultos</p>
-    const dados = anual ? comparativoExec.anual.map(x=>({label:formatarMesCurto('2000-'+x.mes),a:x.base,b:x.atual,c:0})) : comparativoExec.evolucao.map(x=>({label:formatarMesCurto(x.mes),a:x.recebido,b:x.profit,c:x.resultado}))
-    const vals = dados.flatMap(d=>anual?[d.a,d.b]:[d.a,d.b,d.c])
-    const max = Math.max(1,...vals,0), min = Math.min(0,...vals)
+  const renderGraficoExec = (modo:'profit'|'volume'|'anual'|'anualVolume'='profit') => {
+    const anual = modo==='anual'||modo==='anualVolume', volume = modo==='volume'||modo==='anualVolume'
+    if (ocultarValores&&!volume) return <p className="py-8 text-center text-sm text-slate-400">Valores ocultos</p>
+    const dados = anual ? comparativoExec.anual.map(x=>({label:formatarMesCurto('2000-'+x.mes),a:volume?x.baseVolume:x.base,b:volume?x.atualVolume:x.atual}))
+      : comparativoExec.evolucao.map(x=>({label:formatarMesCurto(x.mes),a:volume?x.volume:x.profit,b:0}))
+    if (!dados.length) return null
+    const vals = dados.flatMap(d=>anual?[d.a,d.b]:[d.a])
+    const min = Math.min(0,...vals), max = Math.max(1,...vals,0)
     const y=(v:number)=>12+(max-v)/(max-min)*124
     const w=390/dados.length, x=(i:number)=>66+w*(i+.5)
-    const linha=(k:'a'|'b'|'c')=>dados.map((d,i)=>x(i)+','+y(d[k])).join(' ')
-    const ticks=Array.from({length:5},(_,i)=>min+(max-min)*i/4)
-    const c1='#38bdf8',c2='#10b981',c3='#c084fc'
-    return <svg viewBox="0 0 470 160" className="h-auto w-full" role="img" aria-label={anual?'Resultado acumulado por ano':'Receita, profit e resultado por mês'}>
-      {ticks.map((v,i)=><g key={i}><line x1="65" x2="456" y1={y(v)} y2={y(v)} stroke="#263b59" strokeWidth=".7"/><text x="59" y={y(v)+3} textAnchor="end" fill="#94a3b8" fontSize="9">{(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})} mil</text></g>)}
-      {!anual&&dados.map((d,i)=><g key={i}><rect x={x(i)-w*.30} y={Math.min(y(0),y(d.a))} width={w*.27} height={Math.abs(y(d.a)-y(0))} rx="2" fill={c1}/><rect x={x(i)} y={Math.min(y(0),y(d.b))} width={w*.27} height={Math.abs(y(d.b)-y(0))} rx="2" fill={c2}/><title>{d.label}: {moeda(d.a)} receita · {moeda(d.b)} profit · {moeda(d.c)} resultado</title></g>)}
-      {anual?<><polyline points={linha('a')} stroke={c1} strokeWidth="2.5" fill="none"/><polyline points={linha('b')} stroke={c2} strokeWidth="2.5" fill="none"/></>:<polyline points={linha('c')} stroke={c3} strokeWidth="2" fill="none"/>}
-      {dados.map((d,i)=><g key={i}>{anual?<><circle cx={x(i)} cy={y(d.a)} r="2.8" fill={c1}/><circle cx={x(i)} cy={y(d.b)} r="2.8" fill={c2}/></>:<circle cx={x(i)} cy={y(d.c)} r="2.8" fill={c3}/>}<text x={x(i)} y="152" fill="#cbd5e1" textAnchor="middle" fontSize="10">{d.label}</text></g>)}
+    const linha=(k:'a'|'b')=>dados.map((d,i)=>x(i)+','+y(d[k])).join(' ')
+    const ticks=volume?Array.from(new Set(Array.from({length:5},(_,i)=>Math.round(max*i/4)))):Array.from({length:5},(_,i)=>min+(max-min)*i/4)
+    const corBase='#38bdf8', corProfit='#10b981', corVolume='#38bdf8'
+    return <svg viewBox="0 0 470 160" className="h-auto w-full" role="img" aria-label={anual?(volume?'Embarques recebidos acumulados por ano':'Profit HC acumulado por ano'):volume?'Embarques recebidos por mês':'Profit HC apurado por mês'}>
+      {ticks.map((v,i)=><g key={i}><line x1="65" x2="456" y1={y(v)} y2={y(v)} stroke="#263b59" strokeWidth=".7"/><text x="59" y={y(v)+3} textAnchor="end" fill="#94a3b8" fontSize="9">{volume?contagemExec(v):(v/1000).toLocaleString('pt-BR',{maximumFractionDigits:1})+' mil'}</text></g>)}
+      {!anual&&dados.map((d,i)=><g key={i}><rect x={x(i)-w*.29} y={Math.min(y(0),y(d.a))} width={w*.58} height={Math.abs(y(d.a)-y(0))} rx="2" fill={volume?corVolume:d.a<0?'#ef4444':corProfit}/><title>{d.label}: {volume?contagemExec(d.a)+' embarques recebidos':moeda(d.a)+' Profit HC'}</title></g>)}
+      {anual&&<><polyline points={linha('a')} stroke={corBase} strokeWidth="2.5" fill="none"/><polyline points={linha('b')} stroke={corProfit} strokeWidth="2.5" fill="none"/></>}
+      {dados.map((d,i)=><g key={i}>{anual&&<><circle cx={x(i)} cy={y(d.a)} r="2.8" fill={corBase}/><circle cx={x(i)} cy={y(d.b)} r="2.8" fill={corProfit}/><title>{d.label}: {volume?contagemExec(d.a):moeda(d.a)} base · {volume?contagemExec(d.b):moeda(d.b)} comparado</title></>}<text x={x(i)} y="152" fill="#cbd5e1" textAnchor="middle" fontSize="10">{d.label}</text></g>)}
     </svg>
   }
+  const renderRankingExec = (itens: typeof comparativoExec.clientes, titulo: string, href: string) => <div className={painelExec}>
+    <h2 className={tituloExec}>{titulo}</h2>
+    <p className="mb-2 text-xs text-slate-400">Período comparado · Profit apurado e AWBs/refs. recebidos</p>
+    {ocultarValores?<p className="text-xs text-slate-400">Valores ocultos</p>:itens.length?<div className="overflow-x-auto"><table className="w-full text-left text-xs">
+      <thead className="text-[11px] text-slate-400"><tr><th className="pb-2">Nome</th><th className="pb-2 text-right">Embarques</th><th className="pb-2 text-right">Profit HC</th><th className="pb-2 text-right">% Profit</th></tr></thead>
+      <tbody>{itens.map((item,i)=><tr key={item.nome} className="border-b border-slate-800"><td className="break-words py-3 pr-2 font-bold">{i+1}. {item.nome}</td><td className="whitespace-nowrap text-right">{contagemExec(item.volume)}</td><td className={'whitespace-nowrap pl-2 text-right font-black '+(item.profit>=0?'text-emerald-400':'text-red-400')}>{exMoney(item.profit)}</td><td className="whitespace-nowrap pl-2 text-right text-slate-400">{ex.profit>0?exPct(item.profit/ex.profit*100):'—'}</td></tr>)}</tbody>
+    </table></div>:<p className="text-xs text-slate-400">Nenhum recebimento com custo lançado no período.</p>}
+    <a href={href} className="mt-3 inline-block text-xs font-bold text-sky-400">Ver análise completa →</a>
+  </div>
 
   return (
     <main className="hc-dash min-h-screen bg-[#020817] text-white">
@@ -1731,7 +1779,7 @@ export default function DashboardPage() {
         </header>
 
         <section className={painelExec+' mb-3 flex flex-wrap items-end justify-between gap-3'}>
-          <div><p className="text-xs font-black uppercase tracking-widest text-sky-400">Comparativo de desempenho</p><p className="mt-1 text-xs text-slate-400">Selecione dois períodos • dados reais do financeiro</p></div>
+          <div><p className="text-xs font-black uppercase tracking-widest text-sky-400">Comparativo de desempenho</p><p className="mt-1 text-xs text-slate-400">Selecione dois períodos • Profit HC e volume de embarques</p></div>
           <div className="flex flex-wrap items-end gap-2 text-xs">
             <label className="font-bold text-slate-300">Período base<input type="month" min="2022-01" max={mesHojeExec} value={mesBaseComparacao} onChange={e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)&&e.target.value<=mesHojeExec)setMesBaseComparacao(e.target.value)}} className="mt-1 block rounded-lg border border-blue-800 bg-slate-950 p-2 text-white"/></label>
             <button type="button" className="rounded-lg border border-blue-800 p-2 font-bold" onClick={()=>{setMesBaseComparacao(mesComparado);setMesComparado(mesBaseComparacao)}} aria-label="Inverter períodos">⇄</button>
@@ -1741,28 +1789,45 @@ export default function DashboardPage() {
             <button type="button" onClick={()=>window.print()} className="rounded-lg border border-blue-800 px-3 py-2 font-bold">Imprimir / PDF</button>
           </div>
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-300"><input type="checkbox" checked={diasEquivalentes} onChange={e=>setDiasEquivalentes(e.target.checked)}/> Comparar até o mesmo dia quando um período é o mês atual</label>
-          <p className="w-full text-xs text-slate-400">Base: {dataLabelExec(inicioExec(mesBaseComparacao))} a {dataLabelExec(fimExec(mesBaseComparacao))} • Comparado: {dataLabelExec(inicioExec(mesComparado))} a {dataLabelExec(fimExec(mesComparado))}. Indicadores pelo dia do recebimento/pagamento; custos faltantes não entram no profit.</p>
+          <p className="w-full text-xs text-slate-400">Base: {dataLabelExec(inicioExec(mesBaseComparacao))} a {dataLabelExec(fimExec(mesBaseComparacao))} • Comparado: {dataLabelExec(inicioExec(mesComparado))} a {dataLabelExec(fimExec(mesComparado))}. Profit e AWBs/refs. recebidos pela data do recebimento; embarques cadastrados por coleta, envio ou cadastro. Custos faltantes não entram no profit. {inicioHistoricoOperacional ? 'Histórico operacional disponível desde '+dataLabelExec(inicioHistoricoOperacional)+'.' : 'Histórico operacional não disponível.'}</p>
         </section>
         <section className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-6">
-          {indicadoresExec.map(k=><div key={k.nome} className={painelExec}><div className="flex items-center gap-2"><span className="rounded-lg bg-blue-950 px-2 py-1 text-xl font-black text-cyan-400">{k.icon}</span><span className="text-xs font-bold text-slate-300">{k.nome}</span></div><p className="mt-2 break-words text-xl font-black tracking-tight text-white">{k.fmt(k.b)}</p><p className={'mt-1 text-xs font-bold '+(k.b>=k.a?'text-emerald-400':'text-red-400')}>{exDelta(k.a,k.b,'pontos' in k?k.pontos:false)} <span className="font-normal text-slate-400">vs base</span></p></div>)}
+          {indicadoresExec.map(k=><div key={k.nome} className={painelExec+(k.destaque?' border-emerald-700':'')}><div className="flex items-center gap-2"><span className={'rounded-lg px-2 py-1 text-xl font-black '+(k.destaque?'bg-emerald-950 text-emerald-400':'bg-blue-950 text-cyan-400')}>{k.icon}</span><span className="text-xs font-bold text-slate-300">{k.nome}</span></div><p className={'mt-2 break-words text-xl font-black tracking-tight '+(k.destaque&&!k.contagem&&k.b!==null?(k.b>=0?'text-emerald-300':'text-red-300'):'text-white')}>{valorIndicadorExec(k,k.b)}</p><p className={'mt-1 text-xs font-bold '+corIndicadorExec(k)}>{exDelta(k.a,k.b,k.pontos,k.contagem?false:ocultarValores)} <span className="font-normal text-slate-400">vs base</span></p></div>)}
         </section>
-        <section className="mb-3 grid gap-3 xl:grid-cols-[1.25fr_1.2fr_1fr]">
-          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">▤</span> Comparativo do período</h2><div className="overflow-x-auto"><table className="w-full text-left text-[11px]"><thead className="bg-blue-950/70 text-slate-300"><tr><th className="p-2">Indicador</th><th className="p-2 text-right">Base</th><th className="p-2 text-right">Comparado</th><th className="p-2 text-right">Variação</th></tr></thead><tbody>{linhasComparacaoExec.map(k=><tr key={k.nome} className="border-b border-slate-800"><td className="py-2 pr-1">{k.nome}</td><td className="whitespace-nowrap text-right">{k.fmt(k.a)}</td><td className="whitespace-nowrap pl-2 text-right font-bold">{k.fmt(k.b)}</td><td className={'whitespace-nowrap pl-2 text-right font-bold '+(('inverter' in k&&k.inverter?k.b<=k.a:k.b>=k.a)?'text-emerald-400':'text-red-400')}>{exDelta(k.a,k.b,'pontos' in k?k.pontos:false)}</td></tr>)}</tbody></table></div>{(ex.semCusto>0||baseEx.semCusto>0)&&<p className="mt-2 text-xs text-amber-300">Sem custo lançado: {baseEx.semCusto} na base · {ex.semCusto} no comparado. Profit parcial.</p>}{(!ex.processos||!baseEx.processos)&&<p className="mt-2 text-xs text-amber-300">Um período não possui recebimentos registrados; confirme a cobertura histórica.</p>}</div>
-          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">▥</span> Evolução mensal — Receita x Profit</h2><p className="mb-2 text-xs"><span className="text-sky-400">● Receita </span><span className="text-emerald-400">● Profit </span><span className="text-purple-400">● Resultado</span></p>{renderGraficoExec()}<p className="text-xs text-slate-400">Último mês até a data de corte selecionada.</p></div>
-          <div className={painelExec}><h2 className={tituloExec}><span className="text-sky-400">◉</span> Composição dos recebimentos</h2>
-            {ocultarValores?<p className="py-8 text-center text-slate-400">Valores ocultos</p>:ex.recebido>0&&ex.profit>=0&&ex.custos>=0&&ex.pendente>=0?<div className="mx-auto mb-3 flex h-32 w-32 items-center justify-center rounded-full" style={{background:'conic-gradient(#10b981 0 '+(ex.profit/ex.recebido*100)+'%, #2563eb '+(ex.profit/ex.recebido*100)+'% '+((ex.profit+ex.custos)/ex.recebido*100)+'%, #f59e0b 0)'}}><div className="flex h-24 w-24 flex-col items-center justify-center rounded-full bg-[#071225] text-center"><strong className="text-[10px]">{exMoney(ex.recebido)}</strong><span className="text-[10px] text-slate-400">Receita</span></div></div>:<p className="mb-3 text-xs text-slate-400">Composição disponível na tabela abaixo.</p>}
-            {linhaExec('Profit bruto apurado',exMoney(ex.profit),'text-emerald-400')}{linhaExec('Custos diretos apurados',exMoney(ex.custos),'text-sky-400')}{linhaExec('Recebido sem custo',exMoney(ex.pendente),'text-amber-300')}{linhaExec('Despesas e empréstimos',exMoney(ex.despesas))}{linhaExec('Retiradas',exMoney(ex.retiradas),'text-purple-400')}{linhaExec('Resultado após retiradas',exMoney(ex.resultado),ex.resultado>=0?'text-emerald-400':'text-red-400')}
+        <section className="mb-3 grid gap-3 xl:grid-cols-[1.1fr_1fr_1fr]">
+          <div className={painelExec}><h2 className={tituloExec}>Comparativo · Profit e embarques</h2><div className="overflow-x-auto"><table className="w-full text-left text-[11px]"><thead className="bg-blue-950/70 text-slate-300"><tr><th className="p-2">Indicador</th><th className="p-2 text-right">Base</th><th className="p-2 text-right">Comparado</th><th className="p-2 text-right">Variação</th></tr></thead><tbody>{linhasComparacaoExec.map(k=><tr key={k.nome} className="border-b border-slate-800"><td className="py-2 pr-1">{k.nome}</td><td className="whitespace-nowrap text-right">{valorIndicadorExec(k,k.a)}</td><td className="whitespace-nowrap pl-2 text-right font-bold">{valorIndicadorExec(k,k.b)}</td><td className={'whitespace-nowrap pl-2 text-right font-bold '+corIndicadorExec(k)}>{exDelta(k.a,k.b,'pontos' in k?k.pontos:false,k.contagem?false:ocultarValores)}</td></tr>)}</tbody></table></div>
+            {(ex.semCusto>0||baseEx.semCusto>0)&&<p className="mt-2 text-xs text-amber-300">Sem custo: {baseEx.semCusto} na base · {ex.semCusto} no comparado. Profit parcial.</p>}
+            {(ex.semReferencia>0||baseEx.semReferencia>0)&&<p className="mt-2 text-xs text-amber-300">Sem AWB/ref.: {baseEx.semReferencia} na base · {ex.semReferencia} no comparado. Não entram no volume nem no profit médio.</p>}
+            {(!ex.processos||!baseEx.processos)&&<p className="mt-2 text-xs text-amber-300">Um período não possui recebimentos registrados; confirme a cobertura histórica.</p>}
+            <p className="mt-2 text-xs text-slate-400">Profit médio: somente AWBs/refs. com todos os custos dos recebimentos do período lançados. Margem: profit sobre os recebimentos com custo.</p>
           </div>
+          <div className={painelExec}><h2 className={tituloExec}>Evolução mensal · Profit HC</h2>{renderGraficoExec('profit')}<p className="text-xs text-slate-400">Recebido menos compra, DTA e terceiros. Valores sem custo não entram.</p></div>
+          <div className={painelExec}><h2 className={tituloExec}>Evolução mensal · Embarques recebidos</h2>{renderGraficoExec('volume')}<p className="text-xs text-slate-400">AWBs/referências únicas por mês; não é quantidade de faturas.</p></div>
+        </section>
+        <section className="mb-3 grid gap-3 lg:grid-cols-2">
+          <div className={painelExec}><h2 className={tituloExec}>Profit HC acumulado por ano</h2><p className="mb-2 text-xs"><span className="text-sky-400">● {mesBaseComparacao.slice(0,4)} </span><span className="text-emerald-400">● {mesComparado.slice(0,4)}</span></p>{renderGraficoExec('anual')}<div className="mt-2">{linhaExec('Acumulado base',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.base||0),'text-sky-400')}{linhaExec('Acumulado comparado',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.atual||0),'text-emerald-400')}</div><p className="mt-2 text-xs text-slate-400">Janeiro até o menor mês selecionado; corte equivalente quando marcado.</p></div>
+          <div className={painelExec}><h2 className={tituloExec}>Embarques recebidos acumulados por ano</h2><p className="mb-2 text-xs"><span className="text-sky-400">● {mesBaseComparacao.slice(0,4)} </span><span className="text-emerald-400">● {mesComparado.slice(0,4)}</span></p>{renderGraficoExec('anualVolume')}<div className="mt-2">{linhaExec('Acumulado base',contagemExec(comparativoExec.anual[comparativoExec.anual.length-1]?.baseVolume||0),'text-sky-400')}{linhaExec('Acumulado comparado',contagemExec(comparativoExec.anual[comparativoExec.anual.length-1]?.atualVolume||0),'text-emerald-400')}</div><p className="mt-2 text-xs text-slate-400">AWBs/refs. únicas desde janeiro; referências repetidas entre meses não contam duas vezes.</p></div>
+        </section>
+        <section className="mb-3 grid gap-3 lg:grid-cols-2">
+          {renderRankingExec(comparativoExec.clientes,'Top clientes por Profit HC','/admin/clientes/performance')}
+          {renderRankingExec(comparativoExec.transportadoras,'Top transportadoras por Profit HC','/admin/analise-transportadoras')}
+        </section>
+        <section className="mb-3 grid gap-3 lg:grid-cols-2">
+          <div className={painelExec+' border-emerald-800'}><h2 className={tituloExec}>Virada financeira · mês atual</h2>
+            {linhaExec('Profit HC já realizado',exMoney(profitRealizadoAtualExec),profitRealizadoAtualExec>=0?'text-emerald-400':'text-red-400')}
+            {linhaExec('Profit potencial a receber até o fim do mês',exMoney(profitPotencialExec),profitPotencialExec>=0?'text-sky-400':'text-red-400')}
+            <div className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3"><p className="text-xs text-slate-300">Profit previsto do mês (se os clientes pagarem)</p><p className={'text-2xl font-black '+(profitProjetadoExec>=0?'text-emerald-400':'text-red-400')}>{exMoney(profitProjetadoExec)}</p></div>
+            <p className="mt-2 text-xs text-slate-400">Inclui vencidos e a vencer até o fim do mês, com custo lançado. Não é caixa disponível nem garantia de recebimento. {previstosMesExec.length-previstosComCustoExec.length} lançamento(s) sem custo excluído(s).</p><p className="mt-2 text-xs font-bold text-slate-300">Meta de Profit HC: {exMoney(metaHc.meta)} · Realizado: {ocultarValores?'•••':metaHc.percentual.toFixed(0)+'%'}</p>
+          </div>
+          <details className={painelExec}><summary className="cursor-pointer text-sm font-black">Conferência financeira do período</summary>
+            <div className="mt-3">{linhaExec('Receita bruta recebida (não é profit)',exMoney(ex.recebido))}{linhaExec('Custos diretos apurados',exMoney(ex.custos),'text-slate-400')}{linhaExec('Recebido sem custo',exMoney(ex.pendente),'text-amber-300')}{linhaExec('Profit HC apurado',exMoney(ex.profit),'text-emerald-400')}{linhaExec('Despesas e empréstimos',exMoney(ex.despesas))}{linhaExec('Retiradas',exMoney(ex.retiradas),'text-purple-400')}{linhaExec('Resultado após retiradas',exMoney(ex.resultado),ex.resultado>=0?'text-emerald-400':'text-red-400')}</div>
+          </details>
         </section>
         <section className="mb-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          <div className={painelExec}><h2 className={tituloExec}>▣ Fluxo de caixa · hoje</h2>{linhaExec('Saldo bancário cadastrado',bancosOkExec?exMoney(saldoExec):'Não informado')}{linhaExec('Recebíveis registrados',exMoney(financeiroResumo.aReceber),'text-sky-400')}{linhaExec('Compromissos conhecidos',exMoney(obrExec),'text-red-400')}<div className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3"><p className="text-xs text-slate-300">Caixa após DHL/FedEx e terceiros</p><p className={'text-xl font-black '+(saldoAposExec>=0?'text-emerald-400':'text-red-400')}>{bancosOkExec&&!faturasOutrasExec?exMoney(saldoAposExec):'A conferir'}</p><p className="mt-1 text-xs text-slate-400">Com recebíveis: {bancosOkExec&&!faturasOutrasExec?exMoney(saldoProjetadoExec):'A conferir'} (condicional)</p></div><p className="mt-2 text-[11px] text-amber-300">Não desconta outras despesas, reservas e custos faltantes. Recebíveis podem já estar no banco.</p><a href="/admin/financeiro?aba=recuperacao" className="mt-2 inline-block text-xs font-bold text-sky-400">Recuperação de Caixa →</a></div>
+          <div className={painelExec}><h2 className={tituloExec}>▣ Recuperação de caixa · hoje</h2>{linhaExec('Saldo bancário informado',bancosOkExec?exMoney(saldoExec):'Não informado')}{linhaExec('Recebíveis registrados',exMoney(financeiroResumo.aReceber),'text-sky-400')}{linhaExec('Compromissos conhecidos',exMoney(obrExec),'text-red-400')}<div className="mt-3 rounded-lg border border-emerald-800 bg-emerald-950/30 p-3"><p className="text-xs text-slate-300">Saldo após compromissos conhecidos</p><p className={'text-xl font-black '+(!bancosOkExec||faturasOutrasExec?'text-amber-300':saldoAposExec>=0?'text-emerald-400':'text-red-400')}>{bancosOkExec&&!faturasOutrasExec?exMoney(saldoAposExec):'A conferir'}</p><p className="mt-1 text-xs text-slate-400">Se todos os recebíveis forem pagos: {bancosOkExec&&!faturasOutrasExec?exMoney(saldoProjetadoExec):'A conferir'} (projeção)</p></div><p className="mt-2 text-[11px] text-amber-300">Saldo depende dos bancos informados. Projeção não desconta despesas futuras, reservas ou custos faltantes; confira a conciliação antes de considerar dinheiro livre.</p><a href="/admin/financeiro?aba=recuperacao" className="mt-2 inline-block text-xs font-bold text-sky-400">Recuperação de Caixa →</a></div>
           <div className={painelExec}><h2 className={tituloExec}>▥ Saldos por banco</h2>{bancosExecutivo===null?<p className="text-xs text-amber-300">Não foi possível consultar saldos.</p>:!bancosExecutivo.length?<p className="text-xs text-slate-400">Cadastre os saldos em Caixa & Fundo.</p>:bancosExecutivo.map(item=><div key={item.id}>{linhaExec(String(item.banco||'Banco')+' · '+String(item.nome_conta||''),exMoney(Number(item.saldo_atual||0)))}<p className="text-[10px] text-slate-400">Referência: {dataBR(item.data_referencia)}</p></div>)}<div className="mt-2 rounded-lg bg-blue-950 p-2">{linhaExec('Total em bancos',bancosOkExec?exMoney(saldoExec):'Não informado')}</div><a href="/admin/financeiro" className="mt-2 inline-block text-xs font-bold text-sky-400">Atualizar em Caixa & Fundo →</a></div>
           <div className={painelExec}><h2 className={tituloExec}>☷ Compromissos e recebíveis</h2>{linhaExec('DHL/FedEx pendentes em BRL',exMoney(pagarExec),'text-red-400')}{linhaExec('Terceiros a pagar',exMoney(terceirosExec),'text-red-400')}{linhaExec('Total conhecido',exMoney(obrExec),'text-red-400')}{linhaExec('Clientes a receber (total)',exMoney(financeiroResumo.aReceber),'text-emerald-400')}{linhaExec('Dos quais vencidos',exMoney(financeiroResumo.vencido),'text-amber-300')}{linhaExec('Faturas vencendo em 7 dias',String(faturasResumo.proximas.length))}{faturasOutrasExec>0&&<p className="mt-2 text-xs text-amber-300">{faturasOutrasExec} fatura(s) em outra moeda excluídas do total.</p>}<button type="button" onClick={()=>setModalFaturas(true)} className="mt-2 text-xs font-bold text-sky-400">Conferir faturas →</button></div>
           <div className={painelExec}><h2 className={tituloExec}>⚙ Status operacional · agora</h2>{statusOperacionais.lista.map(item=><a key={item.nome} href={'/admin/embarques?origem=dashboard&status='+ (STATUS_EMBARQUE_URL[item.nome]||'')}>{linhaExec(item.nome,String(item.total),item.nome==='Fiscalização'?'text-amber-300':'text-slate-100')}</a>)}{linhaExec('Total de embarques cadastrados',String(embarques.length))}<a href="/admin/embarques" className="mt-2 inline-block text-xs font-bold text-sky-400">Ver embarques →</a></div>
-        </section>
-        <section className="mb-3 grid gap-3 xl:grid-cols-[1.5fr_1fr]">
-          <div className={painelExec}><h2 className={tituloExec}>▥ Resultado acumulado por ano</h2><p className="mb-2 text-xs"><span className="text-sky-400">● {mesBaseComparacao.slice(0,4)} </span><span className="text-emerald-400">● {mesComparado.slice(0,4)}</span></p>{renderGraficoExec(true)}<div className="mt-2 grid grid-cols-2 gap-2">{linhaExec('Acumulado base',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.base||0),'text-sky-400')}{linhaExec('Acumulado comparado',exMoney(comparativoExec.anual[comparativoExec.anual.length-1]?.atual||0),'text-emerald-400')}</div><p className="text-xs text-slate-400">Janeiro até o menor mês selecionado; corte equivalente no mês atual quando marcado.</p></div>
-          <div className={painelExec}><h2 className={tituloExec}>★ Top clientes por Profit HC</h2><p className="mb-1 text-xs text-slate-400">Período comparado · Apenas recebidos com custo lançado · % do profit total</p>{ocultarValores?<p className="text-xs text-slate-400">Valores ocultos</p>:comparativoExec.clientes.map((item,i)=><div key={item.nome} className="flex items-center justify-between gap-2 border-b border-slate-800 py-3 text-xs"><span className="min-w-0 truncate font-bold">{i+1}. {item.nome}</span><strong className={'whitespace-nowrap '+(item.profit>=0?'text-emerald-400':'text-red-400')}>{exMoney(item.profit)}</strong><span className="text-slate-400">{ex.profit>0?exPct(item.profit/ex.profit*100):'—'}</span></div>)}{!ocultarValores&&!comparativoExec.clientes.length&&<p className="text-xs text-slate-400">Nenhum recebimento com custo lançado no período.</p>}<a href="/admin/clientes/performance" className="mt-3 inline-block text-xs font-bold text-sky-400">Ver análise de clientes →</a></div>
         </section>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-900 bg-[#071225] px-4 py-3 text-xs"><span>Conciliação bancária: <strong className="text-amber-300">{pendenciasBancoExecutivo===null?'Não consultada':pendenciasBancoExecutivo+' movimentos a conciliar'}</strong></span><span>Meta de profit do mês atual: {ocultarValores?'•••':metaHc.percentual.toFixed(0)+'%'} · {exibirValor(moeda(metaHc.meta))}</span><a href="/admin/financeiro" className="font-bold text-sky-400">Conferir financeiro →</a></div>
         <section className="mb-4 grid grid-cols-1 gap-3 xl:grid-cols-3">
