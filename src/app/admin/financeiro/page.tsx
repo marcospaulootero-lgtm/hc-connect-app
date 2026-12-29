@@ -288,6 +288,7 @@ export default function FinanceiroPage() {
   const [edicoesMensaisHC, setEdicoesMensaisHC] = useState<Record<string, {valor: string; vencimento: string}>>({})
   const [mostrarFormularioRecorrenciaHC, setMostrarFormularioRecorrenciaHC] = useState(false)
   const [contasBancarias, setContasBancarias] = useState<any[]>([])
+  const [contasArquivadas, setContasArquivadas] = useState<any[]>([])
 
   const [loadingContasBancarias, setLoadingContasBancarias] = useState(false)
   const [salvandoContaBancaria, setSalvandoContaBancaria] = useState(false)
@@ -2001,19 +2002,20 @@ export default function FinanceiroPage() {
     const { data, error } = await supabase
       .from('financeiro_contas_bancarias')
       .select('*')
-      .eq('ativo', true)
       .order('banco', { ascending: true })
       .order('nome_conta', { ascending: true })
 
     if (error) {
       console.error('Erro ao carregar contas bancárias:', error)
       setContasBancarias([])
+      setContasArquivadas([])
       setErroContasBancarias(error.message)
       setLoadingContasBancarias(false)
       return
     }
 
-    setContasBancarias(data || [])
+    setContasBancarias((data||[]).filter(item=>item.ativo===true))
+    setContasArquivadas((data||[]).filter(item=>item.ativo!==true))
     setLoadingContasBancarias(false)
   }
 
@@ -2431,8 +2433,8 @@ export default function FinanceiroPage() {
     setFormContaBancaria({
       banco: item.banco || '',
       nome_conta: item.nome_conta || '',
-      saldo_atual: formatarValorParaForm(item.saldo_atual),
-      data_referencia: normalizarData(item.data_referencia) || dataHojeFinanceiro(),
+      saldo_atual: item.ativo===true ? formatarValorParaForm(item.saldo_atual) : '',
+      data_referencia: item.ativo===true ? (normalizarData(item.data_referencia) || dataHojeFinanceiro()) : dataHojeFinanceiro(),
     })
   }
 
@@ -2451,6 +2453,8 @@ export default function FinanceiroPage() {
       return
     }
 
+    const duplicada = [...contasBancarias,...contasArquivadas].find(item=>item.id!==editandoContaBancariaId && normalizarBusca(item.banco||'')===normalizarBusca(banco) && normalizarBusca(item.nome_conta||'')===normalizarBusca(nomeConta))
+    if (duplicada) { alert('Esta conta já existe. Edite ou reative o cadastro existente para preservar o histórico do extrato.'); editarContaBancaria(duplicada); return }
     const referencia = normalizarData(formContaBancaria.data_referencia)
     if (!referencia || referencia > dataHojeFinanceiro()) { alert('Informe uma data de referência válida, até hoje.'); return }
     if (!/\d/.test(String(formContaBancaria.saldo_atual))) { alert('Informe o saldo real; digite 0 se a conta estiver zerada.'); return }
@@ -9115,12 +9119,13 @@ export default function FinanceiroPage() {
                 )}
               </div>
 
+              {contasArquivadas.length>0 && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 className="font-black text-amber-900">Contas arquivadas</h4><p className="mt-1 text-xs text-amber-800">Se uma destas contas ainda pertence à HC, reative o cadastro antigo com o saldo real da data de referência. Assim o extrato anterior é preservado.</p><div className="mt-2 space-y-2">{contasArquivadas.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 py-2"><span className="text-sm font-bold">{item.banco} · {item.nome_conta}</span><button type="button" onClick={()=>editarContaBancaria(item)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Informar saldo e reativar</button></div>)}</div></div>}
               <details
                 className="mt-5 rounded-2xl border border-blue-100 bg-blue-50/40"
                 open={!!editandoContaBancariaId || contasBancarias.length === 0}
               >
                 <summary className="cursor-pointer select-none px-4 py-3 text-sm font-black text-blue-800">
-                  {editandoContaBancariaId ? 'Editando conta bancária' : '+ Adicionar conta bancária'}
+                  {editandoContaBancariaId ? (contasArquivadas.some(c=>c.id===editandoContaBancariaId)?'Reativar conta com saldo atualizado':'Editando conta bancária') : '+ Adicionar conta bancária'}
                 </summary>
                 <div className="p-4 pt-1">
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_0.8fr_auto]">
