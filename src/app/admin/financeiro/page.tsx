@@ -147,7 +147,7 @@ const MES_MAXIMO_FINANCEIRO = `${ANO_ATUAL_FINANCEIRO}-12`
 
 const DATA_BASE_CONCILIACAO = '2026-08-17'
 const SALDO_BASE_CONCILIACAO = 12095.80
-const TOLERANCIA_CONCILIACAO = 1
+const TOLERANCIA_CONCILIACAO = 0.005
 
 const EMPRESTIMOS_HC = [
   {
@@ -288,6 +288,7 @@ export default function FinanceiroPage() {
   const [edicoesMensaisHC, setEdicoesMensaisHC] = useState<Record<string, {valor: string; vencimento: string}>>({})
   const [mostrarFormularioRecorrenciaHC, setMostrarFormularioRecorrenciaHC] = useState(false)
   const [contasBancarias, setContasBancarias] = useState<any[]>([])
+  const [contasArquivadas, setContasArquivadas] = useState<any[]>([])
 
   const [loadingContasBancarias, setLoadingContasBancarias] = useState(false)
   const [salvandoContaBancaria, setSalvandoContaBancaria] = useState(false)
@@ -2001,19 +2002,20 @@ export default function FinanceiroPage() {
     const { data, error } = await supabase
       .from('financeiro_contas_bancarias')
       .select('*')
-      .eq('ativo', true)
       .order('banco', { ascending: true })
       .order('nome_conta', { ascending: true })
 
     if (error) {
       console.error('Erro ao carregar contas bancárias:', error)
       setContasBancarias([])
+      setContasArquivadas([])
       setErroContasBancarias(error.message)
       setLoadingContasBancarias(false)
       return
     }
 
-    setContasBancarias(data || [])
+    setContasBancarias((data||[]).filter(item=>item.ativo===true))
+    setContasArquivadas((data||[]).filter(item=>item.ativo!==true))
     setLoadingContasBancarias(false)
   }
 
@@ -2431,8 +2433,8 @@ export default function FinanceiroPage() {
     setFormContaBancaria({
       banco: item.banco || '',
       nome_conta: item.nome_conta || '',
-      saldo_atual: formatarValorParaForm(item.saldo_atual),
-      data_referencia: normalizarData(item.data_referencia) || dataHojeFinanceiro(),
+      saldo_atual: item.ativo===true ? formatarValorParaForm(item.saldo_atual) : '',
+      data_referencia: item.ativo===true ? (normalizarData(item.data_referencia) || dataHojeFinanceiro()) : dataHojeFinanceiro(),
     })
   }
 
@@ -2451,6 +2453,8 @@ export default function FinanceiroPage() {
       return
     }
 
+    const duplicada = [...contasBancarias,...contasArquivadas].find(item=>item.id!==editandoContaBancariaId && normalizarBusca(item.banco||'')===normalizarBusca(banco) && normalizarBusca(item.nome_conta||'')===normalizarBusca(nomeConta))
+    if (duplicada) { alert('Esta conta já existe. Edite ou reative o cadastro existente para preservar o histórico do extrato.'); editarContaBancaria(duplicada); return }
     const referencia = normalizarData(formContaBancaria.data_referencia)
     if (!referencia || referencia > dataHojeFinanceiro()) { alert('Informe uma data de referência válida, até hoje.'); return }
     if (!/\d/.test(String(formContaBancaria.saldo_atual))) { alert('Informe o saldo real; digite 0 se a conta estiver zerada.'); return }
@@ -6250,127 +6254,26 @@ export default function FinanceiroPage() {
   }, [contasBancarias, movimentacoes, lancamentos, faturasTransportadorasCaixa, loadingCompromissosCaixa, erroCompromissosCaixa])
 
 
-  const resumoConciliacaoBancaria = useMemo(() => {
-    const saldoBancarioReal = Number(resumoPosicaoAtual.saldoBancarioReal || 0)
-    const possuiContas = resumoPosicaoAtual.possuiContas
-
-    const processosAposBase = lancamentos
-      .filter((item) => statusCobranca(item) === 'PAGO')
-      .filter((item) => {
-        const data = dataRecebimentoProcesso(item)
-        return !!data && data > DATA_BASE_CONCILIACAO
-      })
-
-    const recebimentosClientesAposBase = processosAposBase.reduce(
-      (acc, item) => acc + numero(item.valor_cobranca || 0),
-      0
-    )
-
-    const processosSemCustoAposBase = processosAposBase.filter(
-      aguardandoCustoProcesso
-    )
-
-    const pagamentosTransportadorasAposBase = faturasTransportadorasCaixa
-      .filter((item) => {
-        const dataPagamento = normalizarData(item.data_pagamento)
-        return (
-          faturaTransportadoraQuitada(item) &&
-          !!dataPagamento &&
-          dataPagamento > DATA_BASE_CONCILIACAO
-        )
-      })
-      .reduce(
-        (acc, item) =>
-          acc +
-          Math.max(
-            numero(item.pago_ajustado || 0),
-            numero(item.total || 0) - numero(item.saldo || 0)
-          ),
-      0
-      )
-
-    const movimentosReaisAposBase = movimentacoes
-      .filter((item) => statusMovimento(item) === 'PAGO')
-      .filter((item) => item.impacta_caixa !== false)
-      .filter((item) => !ehReservaOperacionalFundo(item))
-      .filter((item) => {
-        const data = dataEfetivaMovimentoCaixa(item)
-        return !!data && data > DATA_BASE_CONCILIACAO
-      })
-
-    const entradasReaisAposBase = movimentosReaisAposBase
-      .filter(ehEntradaRealMovimento)
-      .reduce((acc, item) => acc + Math.abs(numero(item.valor || 0)), 0)
-
-    const saidasReaisAposBase = movimentosReaisAposBase
-      .filter(ehSaidaRealMovimento)
-      .reduce((acc, item) => acc + Math.abs(numero(item.valor || 0)), 0)
-
-    const saldoEsperado =
-      SALDO_BASE_CONCILIACAO +
-      recebimentosClientesAposBase -
-      pagamentosTransportadorasAposBase +
-      entradasReaisAposBase -
-      saidasReaisAposBase
-
-    const diferenca = saldoBancarioReal - saldoEsperado
-
-    const recebimentosAConferir = lancamentos.filter((item) => {
-      const status = statusCobranca(item)
-      return status === 'EM ABERTO' || status === 'ATRASADO'
-    })
-
-    const valorRecebimentosAConferir = recebimentosAConferir.reduce(
-      (acc, item) => acc + numero(item.valor_cobranca || 0),
-      0
-    )
-
-    const valorProcessosSemCustoAposBase = processosSemCustoAposBase.reduce(
-      (acc, item) => acc + numero(item.valor_cobranca || 0),
-      0
-    )
-
-    const possuiPendenciasClassificacao =
-      recebimentosAConferir.length > 0 ||
-      processosSemCustoAposBase.length > 0
-
-    const ultimaAtualizacao = contasBancarias
-      .map((item) => item.atualizado_em || item.data_referencia || item.criado_em)
-      .filter(Boolean)
-      .sort((a, b) => String(b).localeCompare(String(a)))[0] || ''
-
-    const status = !possuiContas
-      ? 'SEM CONCILIAÇÃO'
-      : Math.abs(diferenca) <= TOLERANCIA_CONCILIACAO
-        ? 'CONCILIADO'
-        : possuiPendenciasClassificacao
-          ? 'A CONFERIR'
-          : 'A CONCILIAR'
-
-    return {
-      possuiContas,
-      dataBase: DATA_BASE_CONCILIACAO,
-      saldoBase: SALDO_BASE_CONCILIACAO,
-      saldoBancarioReal,
-      saldoEsperado,
-      saldoCalculado: saldoEsperado,
-      diferenca,
-      status,
-      ultimaAtualizacao,
-      recebimentosClientesAposBase,
-      pagamentosTransportadorasAposBase,
-      efeitoOperacionalLiquidoAposBase:
-        recebimentosClientesAposBase - pagamentosTransportadorasAposBase,
-      entradasReaisAposBase,
-      saidasReaisAposBase,
-      extraordinarioLiquido: entradasReaisAposBase - saidasReaisAposBase,
-      qtdRecebimentosAConferir: recebimentosAConferir.length,
-      valorRecebimentosAConferir,
-      qtdProcessosSemCustoAposBase: processosSemCustoAposBase.length,
-      valorProcessosSemCustoAposBase,
-      possuiPendenciasClassificacao,
-    }
-  }, [contasBancarias, lancamentos, movimentacoes, resumoPosicaoAtual, faturasTransportadorasCaixa])
+  // Conciliação calculada no banco, por data de referência e sem filtro de ano.
+  const [conciliacaoServidor,setConciliacaoServidor] = useState<any>(null)
+  useEffect(()=>{
+    if(abaPrincipal!=='FUNDO') return
+    let ativo=true
+    setConciliacaoServidor(null)
+    void (async()=>{try{const r=await supabase.rpc('hc_conciliacao_caixa',{});if(ativo&&!r.error)setConciliacaoServidor(r.data)}catch{ /* manter a posição a conferir */ }})()
+    return ()=>{ativo=false}
+  },[abaPrincipal,contasBancarias,lancamentos,movimentacoes,extratoBancario,faturasTransportadorasCaixa])
+  const resumoConciliacaoBancaria = useMemo(()=>{
+    const c=conciliacaoServidor
+    const recebimentosAConferir=lancamentos.filter(item=>['EM ABERTO','ATRASADO'].includes(statusCobranca(item)))
+    const semCusto=lancamentos.filter(item=>statusCobranca(item)==='PAGO' && aguardandoCustoProcesso(item) && dataRecebimentoProcesso(item) && String(dataRecebimentoProcesso(item))>String(c?.data_base||DATA_BASE_CONCILIACAO) && String(dataRecebimentoProcesso(item))<=String(c?.data_ref||dataHojeFinanceiro()))
+    return {possuiContas:c?.diferenca!=null,dataBase:c?.data_base||'',saldoBase:Number(c?.saldo_base||0),saldoEsperado:Number(c?.saldo_esperado||0),saldoCalculavel:c?.saldo_esperado!=null,dataRef:c?.data_ref||'',diferenca:Number(c?.diferenca||0),
+      status:c?.conciliado?'CONCILIADO':c?.diferenca!=null?'A CONCILIAR':'A CONFERIR',
+      recebimentosClientesAposBase:Number(c?.recebimentos||0),pagamentosTransportadorasAposBase:Number(c?.transportadoras||0),
+      entradasReaisAposBase:Number(c?.entradas_mov||0),saidasReaisAposBase:Number(c?.saidas_mov||0)+Number(c?.terceiros||0)+Number(c?.fornecedores||0),
+      qtdRecebimentosAConferir:recebimentosAConferir.length,valorRecebimentosAConferir:recebimentosAConferir.reduce((acc,item)=>acc+numero(item.valor_cobranca||0),0),
+      qtdProcessosSemCustoAposBase:semCusto.length,valorProcessosSemCustoAposBase:semCusto.reduce((acc,item)=>acc+numero(item.valor_cobranca||0),0)}
+  },[conciliacaoServidor,lancamentos])
 
 
 
@@ -9015,7 +8918,7 @@ export default function FinanceiroPage() {
 
       {abaPrincipal === 'FUNDO' && (
         <section className="space-y-5">
-          <FechamentoAnualCaixa refreshKey={contasBancarias} />
+          <FechamentoAnualCaixa refreshKey={contasBancarias} onConciliado={()=>{void carregarDados()}} />
           {/* HC_CAIXA_FUNDO_SIMPLES_V1: bancos primeiro, conferência em uma linha e o resto recolhido. */}
           <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -9049,8 +8952,8 @@ export default function FinanceiroPage() {
               </div>
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
                 <p className="text-xs font-black uppercase tracking-wide text-blue-700">Esperado pelo portal</p>
-                <p className="mt-2 text-3xl font-black text-blue-800">{moeda(resumoConciliacaoBancaria.saldoEsperado)}</p>
-                <p className="mt-2 text-sm font-semibold text-blue-900">Conciliação histórica desde 17/08/2026; não é o saldo de abertura do ano.</p>
+                <p className="mt-2 text-3xl font-black text-blue-800">{resumoConciliacaoBancaria.saldoCalculavel ? moeda(resumoConciliacaoBancaria.saldoEsperado) : 'A conferir'}</p>
+                <p className="mt-2 text-sm font-semibold text-blue-900">Até {resumoConciliacaoBancaria.dataRef || 'a data do saldo bancário'}; base conciliada anterior.</p>
               </div>
               <div className={`rounded-2xl border p-5 ${
                 !resumoConciliacaoBancaria.possuiContas
@@ -9071,9 +8974,9 @@ export default function FinanceiroPage() {
                 </p>
                 <p className="mt-2 text-sm font-semibold text-slate-600">
                   {!resumoConciliacaoBancaria.possuiContas
-                    ? 'Precisa do saldo dos bancos'
+                    ? 'Precisa dos saldos bancários da mesma data'
                     : Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO
-                      ? 'Bancos batem com o portal'
+                      ? 'Saldo igual; confira também as pendências do extrato'
                       : 'Conferir lançamentos (veja "Como o portal calcula")'}
                 </p>
               </div>
@@ -9105,18 +9008,18 @@ export default function FinanceiroPage() {
                   <p className="text-xs font-black uppercase tracking-[0.18em] text-blue-600">Conciliação bancária</p>
                   <h3 className="mt-1 text-xl font-black text-slate-950">Saldo atual x saldo esperado desde a data-base</h3>
                   <p className="mt-1 text-sm font-semibold text-slate-500">
-                    Data-base {normalizarData(resumoConciliacaoBancaria.dataBase)} com saldo-base de {moeda(resumoConciliacaoBancaria.saldoBase)}. A conciliação não depende do filtro de ano/mês e reserva não entra como movimentação de caixa.
+                    Data-base {normalizarData(resumoConciliacaoBancaria.dataBase)||'—'} com saldo-base de {resumoConciliacaoBancaria.saldoCalculavel?moeda(resumoConciliacaoBancaria.saldoBase):'A conferir'}. A conciliação não depende do filtro de ano/mês e reserva não entra como movimentação de caixa.
                   </p>
                 </div>
 
                 {resumoConciliacaoBancaria.possuiContas && (
                   <div className={`rounded-xl border px-4 py-3 text-right ${
-                    Math.abs(resumoConciliacaoBancaria.diferenca) <= 1
+                    Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO
                       ? 'border-emerald-200 bg-emerald-50'
                       : 'border-amber-200 bg-amber-50'
                   }`}>
                     <p className="text-[11px] font-black uppercase tracking-wide text-slate-500">Diferença a conciliar</p>
-                    <p className={`mt-1 text-xl font-black ${Math.abs(resumoConciliacaoBancaria.diferenca) <= 1 ? 'text-emerald-700' : 'text-amber-700'}`}>
+                    <p className={`mt-1 text-xl font-black ${Math.abs(resumoConciliacaoBancaria.diferenca) <= TOLERANCIA_CONCILIACAO ? 'text-emerald-700' : 'text-amber-700'}`}>
                       {moeda(resumoConciliacaoBancaria.diferenca)}
                     </p>
                   </div>
@@ -9216,12 +9119,13 @@ export default function FinanceiroPage() {
                 )}
               </div>
 
+              {contasArquivadas.length>0 && <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 className="font-black text-amber-900">Contas arquivadas</h4><p className="mt-1 text-xs text-amber-800">Se uma destas contas ainda pertence à HC, reative o cadastro antigo com o saldo real da data de referência. Assim o extrato anterior é preservado.</p><div className="mt-2 space-y-2">{contasArquivadas.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 py-2"><span className="text-sm font-bold">{item.banco} · {item.nome_conta}</span><button type="button" onClick={()=>editarContaBancaria(item)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white">Informar saldo e reativar</button></div>)}</div></div>}
               <details
                 className="mt-5 rounded-2xl border border-blue-100 bg-blue-50/40"
                 open={!!editandoContaBancariaId || contasBancarias.length === 0}
               >
                 <summary className="cursor-pointer select-none px-4 py-3 text-sm font-black text-blue-800">
-                  {editandoContaBancariaId ? 'Editando conta bancária' : '+ Adicionar conta bancária'}
+                  {editandoContaBancariaId ? (contasArquivadas.some(c=>c.id===editandoContaBancariaId)?'Reativar conta com saldo atualizado':'Editando conta bancária') : '+ Adicionar conta bancária'}
                 </summary>
                 <div className="p-4 pt-1">
               <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_0.8fr_auto]">
@@ -9609,12 +9513,12 @@ export default function FinanceiroPage() {
 
             <div className="mt-6 grid grid-cols-1 gap-3 lg:grid-cols-2">
               <div className="space-y-2">
-                <div className="flex items-center justify-between rounded-xl bg-blue-50 px-4 py-3"><span className="font-bold text-slate-700">Saldo-base em 17/08/2026</span><strong className="text-blue-700">{moeda(resumoConciliacaoBancaria.saldoBase)}</strong></div>
+                <div className="flex items-center justify-between rounded-xl bg-blue-50 px-4 py-3"><span className="font-bold text-slate-700">Saldo-base em {resumoConciliacaoBancaria.dataBase||'—'}</span><strong className="text-blue-700">{moeda(resumoConciliacaoBancaria.saldoBase)}</strong></div>
                 <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3"><span className="font-bold text-slate-700">Recebimentos de clientes após a base</span><strong className="text-emerald-700">+ {moeda(resumoConciliacaoBancaria.recebimentosClientesAposBase)}</strong></div>
                 <div className="flex items-center justify-between rounded-xl bg-red-50 px-4 py-3"><span className="font-bold text-slate-700">Pagamentos DHL/FedEx após a base</span><strong className="text-red-700">- {moeda(resumoConciliacaoBancaria.pagamentosTransportadorasAposBase)}</strong></div>
                 <div className="flex items-center justify-between rounded-xl bg-emerald-50 px-4 py-3"><span className="font-bold text-slate-700">Entradas reais após a base</span><strong className="text-emerald-700">+ {moeda(resumoConciliacaoBancaria.entradasReaisAposBase)}</strong></div>
-                <div className="flex items-center justify-between rounded-xl bg-red-50 px-4 py-3"><span className="font-bold text-slate-700">Saídas reais após a base</span><strong className="text-red-700">- {moeda(resumoConciliacaoBancaria.saidasReaisAposBase)}</strong></div>
-                <div className="flex items-center justify-between rounded-xl border border-slate-900 bg-slate-950 px-4 py-4 text-white"><span className="font-black">Saldo esperado HC Connect</span><strong className={`text-2xl ${resumoConciliacaoBancaria.saldoEsperado >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{moeda(resumoConciliacaoBancaria.saldoEsperado)}</strong></div>
+                <div className="flex items-center justify-between rounded-xl bg-red-50 px-4 py-3"><span className="font-bold text-slate-700">Despesas, retiradas, terceiros e fornecedores diretos</span><strong className="text-red-700">- {moeda(resumoConciliacaoBancaria.saidasReaisAposBase)}</strong></div>
+                <div className="flex items-center justify-between rounded-xl border border-slate-900 bg-slate-950 px-4 py-4 text-white"><span className="font-black">Saldo esperado HC Connect</span><strong className={`text-2xl ${resumoConciliacaoBancaria.saldoEsperado >= 0 ? 'text-emerald-300' : 'text-red-300'}`}>{resumoConciliacaoBancaria.saldoCalculavel ? moeda(resumoConciliacaoBancaria.saldoEsperado) : 'A conferir'}</strong></div>
               </div>
 
               <div className="space-y-2">
@@ -9631,7 +9535,7 @@ export default function FinanceiroPage() {
                 <div className="rounded-xl border border-amber-100 bg-amber-50 px-4 py-3">
                   <p className="text-xs font-black uppercase tracking-wide text-amber-600">Pagos sem custo após a base</p>
                   <p className="mt-1 text-sm font-bold text-amber-950">{resumoConciliacaoBancaria.qtdProcessosSemCustoAposBase} processo(s) · {moeda(resumoConciliacaoBancaria.valorProcessosSemCustoAposBase)}</p>
-                  <p className="mt-1 text-xs font-semibold text-amber-700">Ainda não entram no efeito líquido até o valor de compra ser informado.</p>
+                  <p className="mt-1 text-xs font-semibold text-amber-700">Recebimentos entram no caixa; o Profit permanece parcial até o custo ser informado.</p>
                 </div>
               </div>
             </div>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import ConciliacaoBanco, { type Conciliacao } from '@/components/admin/ConciliacaoBanco'
 
 type Banco = { id: string; banco: string; conta: string; saldo: number | null; data: string | null }
 type Pendente = { categoria?: string; descricao?: string; cliente?: string; awb?: string; fatura?: string; vencimento?: string | null; valor: number; moeda?: string; depende_recebimento?: boolean; contestacao?: boolean; contestada?: boolean }
@@ -15,7 +16,7 @@ type Posicao = {
   recebiveis_detalhes: Pendente[]; pagamentos_detalhes: Pendente[]
   transportadoras_a_pagar: number; terceiros_a_pagar: number; terceiros_condicionados: number; despesas_pendentes: number; total_a_pagar: number
   faturas_outras_moedas: number; reserva_constituida: number; caixa_apos_pagamentos: number | null; caixa_projetado: number | null
-  movimentos_a_conciliar: number; mudancas_apos_fechamento: boolean; pode_registrar: boolean
+  movimentos_a_conciliar: number; mudancas_apos_fechamento: boolean; pode_registrar: boolean; conciliacao_banco?: Conciliacao
 }
 type Fechamento = { ano: number; data_referencia: string; registrado_em: string; dados: Posicao }
 
@@ -31,10 +32,11 @@ const dataBR = (data?: string | null) => data ? data.slice(0,10).split('-').reve
 const moeda = (v: number|null, ocultar=false) => v===null?'Não informado':ocultar?'R$ ••••':Number(v).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const corValor = (v:number|null) => v===null?'text-slate-500':v<0?'text-red-700':'text-emerald-700'
 
-export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=false, refreshKey }: { compacto?: boolean; ocultarValores?: boolean; refreshKey?: unknown }) {
+export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=false, refreshKey, onConciliado }: { compacto?: boolean; ocultarValores?: boolean; refreshKey?: unknown; onConciliado?: ()=>void }) {
   const [ano,setAno] = useState(anoPadrao)
   const [posicao,setPosicao] = useState<Posicao|null>(null)
   const [fechamento,setFechamento] = useState<Fechamento|null>(null)
+  const [conciliacaoAtual,setConciliacaoAtual] = useState<Conciliacao|null>(null)
   const [erro,setErro] = useState('')
   const [erroSalvar,setErroSalvar] = useState('')
   const [loading,setLoading] = useState(true)
@@ -49,17 +51,19 @@ export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=fa
   useEffect(()=>{
     let cancelado=false
     setLoading(true); setErro(''); setErroSalvar(''); setConfirmado(false)
-    setPosicao(null); setFechamento(null)
+    setPosicao(null); setFechamento(null); setConciliacaoAtual(null)
     async function carregar() {
       try {
-        const [r,f] = await Promise.all([
+        const [r,f,b] = await Promise.all([
           supabase.rpc('hc_posicao_virada_caixa',{p_ano:ano}),
           supabase.from('financeiro_fechamentos_anuais').select('ano,data_referencia,registrado_em,dados').eq('ano',ano).maybeSingle(),
+          supabase.rpc('hc_conciliacao_caixa',{}),
         ])
         if (cancelado) return
-        if (r.error || f.error) { setErro(r.error?.message || f.error?.message || 'Falha ao carregar posição'); return }
+        if (r.error || f.error || b.error) { setErro(r.error?.message || f.error?.message || b.error?.message || 'Falha ao carregar posição'); return }
         setPosicao(r.data as Posicao)
         setFechamento((f.data || null) as Fechamento|null)
+        setConciliacaoAtual(b.data as Conciliacao)
       } catch(e:any) { if(!cancelado) setErro(e?.message||'Falha ao carregar posição') }
       finally { if(!cancelado) setLoading(false) }
     }
@@ -94,6 +98,7 @@ export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=fa
         <div className="mt-3 rounded-lg border border-blue-800 bg-[#071225] p-3"><p className="text-xs text-slate-400">Saldo após pendências e reserva</p><p className={'text-xl font-black '+(!saldoConfiavel?'text-amber-300':Number(posicao.caixa_apos_pagamentos)<0?'text-red-400':'text-emerald-400')}>{saldoConfiavel?m(posicao.caixa_apos_pagamentos):'A conferir'}</p></div>
         {!atual&&<p className="mt-2 text-xs text-amber-300">Atualize os saldos bancários na data de referência.</p>}
         {posicao.faturas_outras_moedas>0&&<p className="mt-2 text-xs text-amber-300">Há faturas em outra moeda.</p>}
+        {conciliacaoAtual&&!conciliacaoAtual.conciliado&&<p className="mt-2 text-xs text-amber-300">Conciliação bancária pendente · {conciliacaoAtual.diferenca==null?'saldo a conferir':m(Math.abs(conciliacaoAtual.diferenca))+' de diferença'}.</p>}
         {fechamento?<p className="mt-2 text-xs text-emerald-400">Abertura {ano+1}: {m(fechamento.dados.saldo_bancos)} (saldo de {dataBR(fechamento.data_referencia)})</p>:<p className="mt-2 text-xs text-slate-400">Fechamento {ano} ainda não registrado.</p>}
       </>}
       <a href={link} className="mt-3 inline-block text-xs font-bold text-sky-400">Fechamento anual e abertura →</a>
@@ -148,6 +153,7 @@ export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=fa
           <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer font-bold text-sm">Ver pagamentos pendentes ({posicao.pagamentos_detalhes.length})</summary>{lista(posicao.pagamentos_detalhes)}</details>
           <details className="rounded-xl border border-slate-200 p-3"><summary className="cursor-pointer font-bold text-sm">Ver recebíveis ({posicao.recebiveis_detalhes.length})</summary>{posicao.receber_contestado>0&&<p className="mt-2 text-xs text-amber-800">Em contestação: {m(posicao.receber_contestado)} fora da projeção.</p>}{lista(posicao.recebiveis_detalhes,true)}</details>
         </div>
+        {conciliacaoAtual && <ConciliacaoBanco dados={conciliacaoAtual} onAtualizar={()=>{setRevisao(v=>v+1);onConciliado?.()}} />}
         <div className="mt-5 rounded-2xl border border-blue-200 bg-blue-50/50 p-4">
           <h3 className="font-black">Fechamento {ano} → abertura {ano+1}</h3>
           {fechamento?<><p className="mt-1 text-sm font-bold text-emerald-700">Registrado em {new Date(fechamento.registrado_em).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}. Posição preservada em {dataBR(fechamento.data_referencia)}.</p>
@@ -161,16 +167,17 @@ export default function FechamentoAnualCaixa({ compacto=false, ocultarValores=fa
             {(fechamento.dados.processos_sem_custo>0||fechamento.dados.movimentos_a_conciliar>0)&&<p className="mt-2 text-xs text-amber-800">No registro: {fechamento.dados.processos_sem_custo} processo(s) sem custo e {fechamento.dados.movimentos_a_conciliar} movimento(s) a conciliar. Profit parcial quando há custos faltantes.</p>}
             <details className="mt-3 rounded-xl border bg-white p-3"><summary className="cursor-pointer text-sm font-bold">Pendências preservadas no fechamento</summary><h4 className="mt-3 text-sm font-black">Pagamentos</h4>{lista(fechamento.dados.pagamentos_detalhes)}<h4 className="mt-4 text-sm font-black">Recebíveis</h4>{lista(fechamento.dados.recebiveis_detalhes,true)}</details>
           </>:<>
-            <p className="mt-2 text-sm text-slate-700">Registre o fechamento depois do último movimento de 31/12, com todos os saldos bancários referenciados em {dataBR(posicao.data_fechamento)}, antes de alterar as movimentações do novo ano.</p>
+            <p className="mt-2 text-sm text-slate-700">Registre o fechamento depois do último movimento de 31/12, somente com a conciliação bancária zerada e todos os saldos referenciados em {dataBR(posicao.data_fechamento)}, antes de alterar as movimentações do novo ano.</p>
             <ul className="mt-3 space-y-1 text-sm">
               <li>{posicao.hoje<posicao.data_fechamento?'⚪':'✅'} Data do fechamento: {dataBR(posicao.data_fechamento)}</li>
               <li>{posicao.qtd_contas>0&&posicao.contas_fora_fechamento===0?'✅':'⚪'} Saldos das contas em 31/12 ({posicao.qtd_contas-posicao.contas_fora_fechamento}/{posicao.qtd_contas})</li>
               <li>{posicao.faturas_outras_moedas===0?'✅':'⚪'} Moedas das obrigações conferidas</li>
               <li>{posicao.mudancas_apos_fechamento?'⚠️':'✅'} {posicao.mudancas_apos_fechamento?'Há mudanças após 31/12. Não é possível reconstruir automaticamente todos os saldos antigos.':'Sem alterações financeiras do novo ano identificadas'}</li>
-              <li>{posicao.movimentos_a_conciliar||posicao.processos_sem_custo?'⚠️':'✅'} {posicao.movimentos_a_conciliar} movimento(s) a conciliar · {posicao.processos_sem_custo} processo(s) sem custo</li>
+              <li>{posicao.conciliacao_banco?.conciliado?'✅':'⚪'} Diferença bancária zerada e movimentos do extrato conciliados</li>
+              <li>{posicao.processos_sem_custo?'⚠️':'✅'} {posicao.processos_sem_custo} processo(s) sem custo (profit parcial)</li>
             </ul>
             {posicao.contas_bancarias.length>0&&<div className="mt-2">{posicao.contas_bancarias.map(b=><p key={b.id} className="text-xs text-slate-600">{b.banco} · {b.conta}: {m(b.saldo)} em {dataBR(b.data)}</p>)}</div>}
-            <label className="mt-4 flex items-start gap-2 text-sm font-semibold"><input type="checkbox" disabled={!posicao.pode_registrar||salvando} checked={confirmado} onChange={e=>setConfirmado(e.target.checked)} className="mt-1"/> Conferi todos os saldos de 31/12, as pendências registradas e os custos ainda sem lançamento.</label>
+            <label className="mt-4 flex items-start gap-2 text-sm font-semibold"><input type="checkbox" disabled={!posicao.pode_registrar||salvando} checked={confirmado} onChange={e=>setConfirmado(e.target.checked)} className="mt-1"/> Conferi os extratos completos de todas as contas até 31/12, os saldos, as pendências e os custos ainda sem lançamento.</label>
             <button type="button" disabled={!posicao.pode_registrar||!confirmado||salvando} onClick={registrar} className="mt-3 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-40">{salvando?'Registrando…':'Registrar fechamento e saldo de abertura'}</button>
             {erroSalvar&&<p className="mt-2 text-sm text-red-700">{erroSalvar}</p>}
             <p className="mt-2 text-xs text-slate-500">O registro é preservado e não gera entrada, saída, baixa ou retirada. As pendências permanecem nos módulos originais até serem quitadas.</p>
