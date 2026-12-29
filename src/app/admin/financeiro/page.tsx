@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { ChangeEvent, FormEvent, ReactNode } from 'react'
 import { supabase } from '@/lib/supabaseClient'
+import FechamentoAnualCaixa from '@/components/admin/FechamentoAnualCaixa'
 import { itemCanceladoNaFatura } from '@/lib/itemFaturaTransportadora'
 import { formatarEntradaValorBR, numeroValorBR } from '@/lib/valorContabil'
 
@@ -292,7 +293,7 @@ export default function FinanceiroPage() {
   const [salvandoContaBancaria, setSalvandoContaBancaria] = useState(false)
   const [editandoContaBancariaId, setEditandoContaBancariaId] = useState<string | null>(null)
   const [erroContasBancarias, setErroContasBancarias] = useState('')
-  const [formContaBancaria, setFormContaBancaria] = useState({ banco: '', nome_conta: '', saldo_atual: '' })
+  const [formContaBancaria, setFormContaBancaria] = useState({ banco: '', nome_conta: '', saldo_atual: '', data_referencia: dataHojeFinanceiro() })
   const [extratoBancario, setExtratoBancario] = useState<any[]>([])
   const [loadingExtratoBancario, setLoadingExtratoBancario] = useState(false)
   const [erroExtratoBancario, setErroExtratoBancario] = useState('')
@@ -420,6 +421,8 @@ export default function FinanceiroPage() {
 
     if (abaNormalizada.includes('RECUPERACAO')) {
       setAbaPrincipal('RECUPERACAO')
+    } else if (abaNormalizada.includes('FUNDO') || abaNormalizada === 'CAIXA' || abaNormalizada.includes('FECHAMENTO')) {
+      setAbaPrincipal('FUNDO')
     } else if (abaNormalizada.includes('RESULTADO')) {
       setAbaPrincipal('RESULTADO')
     } else if (abaNormalizada.includes('PROCESS')) {
@@ -1410,18 +1413,25 @@ export default function FinanceiroPage() {
       )
 
     const compromissoTerceiros = lancamentos
-      .filter((item) => statusCobranca(item) === 'PAGO')
-      .filter(
-        (item) =>
-          numero(item.debito_terceiro || 0) > 0 &&
-          normalizarBusca(item.pgta_terceiros || '') !== 'PAGO'
+      .filter((item) =>
+        numero(item.debito_terceiro || 0) > 0 &&
+        !normalizarData(item.pagamento_parceiro) &&
+        !['PAGO','PAGA','BAIXADO','BAIXADA','LIQUIDADO','LIQUIDADA'].includes(normalizarBusca(item.pgta_terceiros || '')) &&
+        !/CANCEL|EXCLU|ESTORN/.test(normalizarBusca(String(item.status||'')+' '+String(item.status_caixa||'')))
       )
       .reduce((acc, item) => acc + numero(item.debito_terceiro || 0), 0)
+    const compromissoDespesas = movimentacoes.filter(item =>
+      ['DESPESA','PAGAMENTO_EMPRESTIMO','RETIRADA_SOCIO','PAGAMENTO_SOCIO','REEMBOLSO_SOCIO'].includes(item.tipo) &&
+      item.impacta_caixa !== false && !normalizarData(item.data_pagamento) &&
+      !['PAGO','PAGA','BAIXADO','BAIXADA','LIQUIDADO','LIQUIDADA'].includes(normalizarBusca(item.status||'')) &&
+      !/CANCEL|EXCLU|ESTORN/.test(normalizarBusca(item.status||''))
+    ).reduce((acc,item)=>acc+Math.abs(numero(item.valor||0)),0)
 
     return {
       compromissoTransportadoras,
       compromissoTerceiros,
-      total: compromissoTransportadoras + compromissoTerceiros,
+      compromissoDespesas,
+      total: compromissoTransportadoras + compromissoTerceiros + compromissoDespesas,
       qtdFaturasMoedaNaoBRL: faturasMoedaNaoBRL.length,
       dadosConfiaveis:
         !loadingCompromissosCaixa &&
@@ -2412,7 +2422,7 @@ export default function FinanceiroPage() {
   }
 
   function limparFormContaBancaria() {
-    setFormContaBancaria({ banco: '', nome_conta: '', saldo_atual: '' })
+    setFormContaBancaria({ banco: '', nome_conta: '', saldo_atual: '', data_referencia: dataHojeFinanceiro() })
     setEditandoContaBancariaId(null)
   }
 
@@ -2422,6 +2432,7 @@ export default function FinanceiroPage() {
       banco: item.banco || '',
       nome_conta: item.nome_conta || '',
       saldo_atual: formatarValorParaForm(item.saldo_atual),
+      data_referencia: normalizarData(item.data_referencia) || dataHojeFinanceiro(),
     })
   }
 
@@ -2440,13 +2451,16 @@ export default function FinanceiroPage() {
       return
     }
 
+    const referencia = normalizarData(formContaBancaria.data_referencia)
+    if (!referencia || referencia > dataHojeFinanceiro()) { alert('Informe uma data de referência válida, até hoje.'); return }
+    if (!/\d/.test(String(formContaBancaria.saldo_atual))) { alert('Informe o saldo real; digite 0 se a conta estiver zerada.'); return }
     setSalvandoContaBancaria(true)
 
     const payload = {
       banco,
       nome_conta: nomeConta,
       saldo_atual: saldo,
-      data_referencia: dataHojeFinanceiro(),
+      data_referencia: referencia,
       ativo: true,
       atualizado_em: new Date().toISOString(),
     }
@@ -6226,6 +6240,7 @@ export default function FinanceiroPage() {
       caixaLivreAtual,
       compromissoTransportadoras: compromissos.compromissoTransportadoras,
       compromissoTerceiros: compromissos.compromissoTerceiros,
+      compromissoDespesas: compromissos.compromissoDespesas,
       compromissosOperacionais: compromissos.total,
       compromissosConfiaveis: compromissos.dadosConfiaveis,
       qtdFaturasMoedaNaoBRL: compromissos.qtdFaturasMoedaNaoBRL,
@@ -7752,10 +7767,7 @@ export default function FinanceiroPage() {
     const proximas = somaFaturas(faturas.filter(item => { const d = normalizarData(item.vencimento); return !!d && d >= hoje && d <= ate }))
     const transportadoras = Number(pos.compromissoTransportadoras || 0)
     const terceiros = Number(pos.compromissoTerceiros || 0)
-    const despesas = movimentacoes.filter(item =>
-      (ehDespesaComum(item) || ehPagamentoEmprestimo(item)) && item.impacta_caixa !== false &&
-      statusMovimento(item) !== 'PAGO' && !/CANCEL|IGNOR|ESTORN/.test(normalizarBusca(item.status || ''))
-    ).reduce((a, item) => a + Math.max(0, numero(item.valor || 0)), 0)
+    const despesas = Number(pos.compromissoDespesas || 0)
     const obrigacoes = transportadoras + terceiros + despesas
     const reserva = Math.max(0, Number(pos.reservaConstituida || 0))
     const adicional = Math.max(0, numero(reservaRec))
@@ -7778,8 +7790,8 @@ export default function FinanceiroPage() {
       { label: 'Transportadoras vencidas', valor: -vencidas },
       { label: 'Transportadoras — hoje e próximos 7 dias', valor: -proximas },
       { label: 'Demais faturas de transportadoras', valor: -Math.max(0, transportadoras - vencidas - proximas) },
-      { label: 'Terceiros de processos recebidos', valor: -terceiros },
-      { label: 'Despesas e parcelas pendentes lançadas', valor: -despesas },
+      { label: 'Terceiros com pagamento pendente', valor: -terceiros },
+      { label: 'Despesas, empréstimos e retiradas pendentes', valor: -despesas },
       { label: 'Custos adicionais não provisionados', valor: -extras },
       { label: 'Reserva constituída', valor: -reserva },
       { label: 'Reserva adicional desejada', valor: -adicional },
@@ -7825,7 +7837,7 @@ export default function FinanceiroPage() {
           <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
             {card('Saldo bancário cadastrado', pos.possuiContas ? moeda(pos.saldoBancarioReal) : 'Não informado', 'Atualize em Caixa & Fundo')}
             {card('A receber', moeda(r.receber), moeda(r.atrasado) + ' em atraso', 'text-emerald-700')}
-            {card('Obrigações conhecidas', moeda(r.obrigacoes), 'Transportadoras, terceiros, despesas e parcelas pendentes', 'text-red-700')}
+            {card('Obrigações conhecidas', moeda(r.obrigacoes), 'Transportadoras, terceiros, despesas, empréstimos e retiradas pendentes', 'text-red-700')}
             {card('Caixa após obrigações e reservas', caixa(r.agora), 'Sem recebimentos futuros · ' + r.base, r.temSaldo ? cor(r.agora) : 'text-slate-950')}
           </div>
           <div className="mt-4 grid gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 md:grid-cols-2 xl:grid-cols-4">
@@ -7938,7 +7950,8 @@ export default function FinanceiroPage() {
     const totalAPagar = Number(resumoPosicaoAtual.compromissosOperacionais || 0)
     const tenhoHoje = Number(resumoPosicaoAtual.saldoBancarioReal || 0)
     const temSaldoBanco = resumoPosicaoAtual.possuiContas
-    const sobraPrevista = tenhoHoje + totalAReceber - totalAPagar
+    const saldoAtualConferido = temSaldoBanco && contasBancarias.every(c=>normalizarData(c.data_referencia)===dataHojeFinanceiro()) && resumoPosicaoAtual.compromissosConfiaveis && !loading && !carregandoHistoricoFinanceiro && !loadingMovimentos
+    const sobraPrevista = tenhoHoje + totalAReceber - totalAPagar - Number(resumoPosicaoAtual.reservaConstituida||0)
     const dataSaldoBanco = contasBancarias
       .map((c: any) => normalizarData(c.data_referencia))
       .filter(Boolean)
@@ -7963,8 +7976,8 @@ export default function FinanceiroPage() {
         valor: moeda(totalAtrasado), acao: () => { mudarAbaPrincipal('PROCESSOS'); mudarAba('ATRASADO') },
       },
       totalAPagar > 0 && {
-        cor: 'amber', titulo: 'Faturas DHL/FedEx e terceiros a pagar',
-        detalhe: `Transportadoras ${moeda(resumoPosicaoAtual.compromissoTransportadoras)} · Terceiros ${moeda(resumoPosicaoAtual.compromissoTerceiros)}`,
+        cor: 'amber', titulo: 'Contas e compromissos a pagar',
+        detalhe: `Transportadoras ${moeda(resumoPosicaoAtual.compromissoTransportadoras)} · Terceiros ${moeda(resumoPosicaoAtual.compromissoTerceiros)} · Despesas, parcelas e sócios ${moeda(resumoPosicaoAtual.compromissoDespesas)}`,
         valor: moeda(totalAPagar), acao: () => { window.location.href = '/admin/faturas-transportadoras' },
       },
       Number(resumoDono.qtdProcessosSemCompra || 0) > 0 && {
@@ -8052,15 +8065,16 @@ export default function FinanceiroPage() {
               <p className="mt-2 text-sm font-semibold text-red-800">
                 DHL/FedEx em aberto {moeda(resumoPosicaoAtual.compromissoTransportadoras)}
                 <span className="block">Terceiros a pagar {moeda(resumoPosicaoAtual.compromissoTerceiros)}</span>
+                <span className="block">Despesas, empréstimos e retiradas pendentes {moeda(resumoPosicaoAtual.compromissoDespesas)}</span>
               </p>
             </div>
 
             <div className={`rounded-2xl border p-5 ${sobraPrevista >= 0 ? 'border-blue-200 bg-blue-50' : 'border-red-300 bg-red-100'}`}>
               <p className="text-xs font-black uppercase tracking-wide text-blue-700">4. Sobra prevista</p>
-              <p className={`mt-2 text-3xl font-black ${sobraPrevista >= 0 ? 'text-blue-800' : 'text-red-700'}`}>{moeda(sobraPrevista)}</p>
+              <p className={`mt-2 text-3xl font-black ${sobraPrevista >= 0 ? 'text-blue-800' : 'text-red-700'}`}>{saldoAtualConferido ? moeda(sobraPrevista) : 'A conferir'}</p>
               <p className="mt-2 text-sm font-semibold text-blue-900">
-                Tenho + vai entrar − vai sair
-                {!temSaldoBanco && <span className="block font-black text-amber-700">Sem o saldo dos bancos, considera R$ 0,00 em caixa</span>}
+                Saldo + recebíveis − pagamentos pendentes − reserva
+                {!saldoAtualConferido && <span className="block font-black text-amber-700">Atualize os saldos e confira os compromissos em Caixa & Fundo.</span>}
               </p>
             </div>
           </div>
@@ -9001,6 +9015,7 @@ export default function FinanceiroPage() {
 
       {abaPrincipal === 'FUNDO' && (
         <section className="space-y-5">
+          <FechamentoAnualCaixa refreshKey={contasBancarias} />
           {/* HC_CAIXA_FUNDO_SIMPLES_V1: bancos primeiro, conferência em uma linha e o resto recolhido. */}
           <section className="rounded-[24px] border border-slate-200 bg-white p-6 shadow-sm">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
@@ -9035,7 +9050,7 @@ export default function FinanceiroPage() {
               <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
                 <p className="text-xs font-black uppercase tracking-wide text-blue-700">Esperado pelo portal</p>
                 <p className="mt-2 text-3xl font-black text-blue-800">{moeda(resumoConciliacaoBancaria.saldoEsperado)}</p>
-                <p className="mt-2 text-sm font-semibold text-blue-900">Saldo de 17/08/2026 + o que entrou e saiu depois</p>
+                <p className="mt-2 text-sm font-semibold text-blue-900">Conciliação histórica desde 17/08/2026; não é o saldo de abertura do ano.</p>
               </div>
               <div className={`rounded-2xl border p-5 ${
                 !resumoConciliacaoBancaria.possuiContas
@@ -9064,7 +9079,7 @@ export default function FinanceiroPage() {
               </div>
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-5">
                 <p className="text-xs font-black uppercase tracking-wide text-emerald-700">Caixa livre</p>
-                <p className="mt-2 text-3xl font-black text-emerald-800">{moeda(resumoPosicaoAtual.caixaLivreAtual)}</p>
+                <p className="mt-2 text-3xl font-black text-emerald-800">{resumoPosicaoAtual.possuiContas && contasBancarias.every(c=>normalizarData(c.data_referencia)===dataHojeFinanceiro()) && resumoPosicaoAtual.compromissosConfiaveis ? moeda(resumoPosicaoAtual.caixaLivreAtual) : 'A conferir'}</p>
                 <p className="mt-2 text-sm font-semibold text-emerald-900">
                   Bancos − contas a pagar ({moeda(resumoPosicaoAtual.compromissosOperacionais)}) − reserva ({moeda(resumoPosicaoAtual.reservaProtegida)})
                 </p>
@@ -9209,7 +9224,7 @@ export default function FinanceiroPage() {
                   {editandoContaBancariaId ? 'Editando conta bancária' : '+ Adicionar conta bancária'}
                 </summary>
                 <div className="p-4 pt-1">
-              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_auto]">
+              <div className="grid grid-cols-1 gap-3 lg:grid-cols-[0.9fr_1.2fr_0.8fr_0.8fr_auto]">
                 <div>
                   <label className="text-xs font-black uppercase tracking-wide text-slate-500">Banco</label>
                   <input
@@ -9237,6 +9252,12 @@ export default function FinanceiroPage() {
                     inputMode="decimal"
                     className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-black outline-none focus:ring-2 focus:ring-blue-500"
                   />
+                </div>
+                <div>
+                  <label className="text-xs font-black uppercase tracking-wide text-slate-500">Data do saldo</label>
+                  <input type="date" value={formContaBancaria.data_referencia} max={dataHojeFinanceiro()}
+                    onChange={(e) => setFormContaBancaria({ ...formContaBancaria, data_referencia: e.target.value })}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
                 <div className="flex items-end gap-2">
                   <button
